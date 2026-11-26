@@ -303,7 +303,7 @@ class CustomProvider(
         fun fetchModels(baseUrl: String, apiKey: String, userAgent: String = ""): ModelFetchResult {
             if (baseUrl.isBlank()) return ModelFetchResult(emptyList(), "先填写接口地址")
             val conn = try {
-                openConnection(modelsUrl(baseUrl), apiKey, null, "GET", userAgent)
+                openConnection(url = modelsUrl(baseUrl), key = apiKey, body = null as String?, method = "GET", userAgent = userAgent)
             } catch (e: Exception) {
                 return ModelFetchResult(emptyList(), "连接失败：${e.message ?: "未知错误"}")
             }
