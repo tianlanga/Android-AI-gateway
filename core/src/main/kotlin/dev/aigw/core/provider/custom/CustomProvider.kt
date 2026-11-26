@@ -77,7 +77,7 @@ class CustomProvider(
         }
         val endpoint = if (responses) "${normalizeBaseUrl(config.baseUrl)}/responses" else chatUrl(config.baseUrl)
         val conn = try {
-            openConnection(endpoint, key, requestBody, "POST")
+            openConnection(endpoint, key, requestBody, "POST", config.userAgent)
         } catch (e: Exception) {
             return FailedChatCall(0, e.message ?: "连接失败")
         }
@@ -165,7 +165,7 @@ class CustomProvider(
         val key = parseKey(account) ?: return MediaCall.Failure(401, "凭证无法解析")
 
         val conn = try {
-            openConnection(audioUrl(config.baseUrl), key, request.rawBody, request.rawContentType, "POST")
+            openConnection(audioUrl(config.baseUrl), key, request.rawBody, request.rawContentType, "POST", config.userAgent)
         } catch (e: Exception) {
             return MediaCall.Failure(0, e.message ?: "连接失败")
         }
@@ -300,10 +300,10 @@ class CustomProvider(
          * 失败原因必须原样带回：所有错误都压成「空列表」时，界面只能笼统地说
          * 「检查地址与 Key」，用户无从判断是 401、404 还是网络不通。
          */
-        fun fetchModels(baseUrl: String, apiKey: String): ModelFetchResult {
+        fun fetchModels(baseUrl: String, apiKey: String, userAgent: String = ""): ModelFetchResult {
             if (baseUrl.isBlank()) return ModelFetchResult(emptyList(), "先填写接口地址")
             val conn = try {
-                openConnection(modelsUrl(baseUrl), apiKey, null, "GET")
+                openConnection(modelsUrl(baseUrl), apiKey, null, "GET", userAgent)
             } catch (e: Exception) {
                 return ModelFetchResult(emptyList(), "连接失败：${e.message ?: "未知错误"}")
             }
@@ -351,12 +351,14 @@ class CustomProvider(
             key: String,
             body: String?,
             method: String,
+            userAgent: String = "",
         ): HttpURLConnection = openConnection(
             url = url,
             key = key,
             body = body?.toByteArray(Charsets.UTF_8),
             contentType = if (body != null) "application/json" else null,
             method = method,
+            userAgent = userAgent,
         )
 
         /**
@@ -369,7 +371,9 @@ class CustomProvider(
             body: ByteArray?,
             contentType: String?,
             method: String,
+            userAgent: String = "",
         ): HttpURLConnection {
+            require(userAgent.none { it == '\r' || it == '\n' }) { "User-Agent 不能包含换行" }
             val conn = HttpSupport.openWithHeaders(
                 url = url,
                 method = method,
@@ -378,6 +382,7 @@ class CustomProvider(
                 body = null,
             ) { conn ->
                 conn.setRequestProperty("Accept", "text/event-stream, application/json")
+                if (userAgent.isNotBlank()) conn.setRequestProperty("User-Agent", userAgent.trim())
                 if (key.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer $key")
                 if (contentType != null) conn.setRequestProperty("Content-Type", contentType)
             }

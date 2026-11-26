@@ -1418,12 +1418,19 @@ class AppViewModel(
         }
     }
 
-    /** 用当前填写的地址与 Key 拉取模型列表（新建供应商时还没保存也能用）。 */
+    /** Existing account-detail entry uses the saved provider UA. */
     fun fetchCustomModels(baseUrl: String, apiKey: String, onResult: (List<String>, String) -> Unit) {
+        val userAgent = engine.settingsRepository.loadCustomProviders()
+            .firstOrNull { it.baseUrl == baseUrl && apiKey in it.apiKeys }?.userAgent.orEmpty()
+        fetchCustomModels(baseUrl, apiKey, userAgent, onResult)
+    }
+
+    /** 用当前填写的地址与 Key 拉取模型列表（新建供应商时还没保存也能用）。 */
+    fun fetchCustomModels(baseUrl: String, apiKey: String, userAgent: String, onResult: (List<String>, String) -> Unit) {
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = "正在拉取模型")
             val result = withContext(Dispatchers.IO) {
-                runCatching { CustomProvider.fetchModels(baseUrl, apiKey) }
+                runCatching { CustomProvider.fetchModels(baseUrl, apiKey, userAgent) }
             }
             _state.value = _state.value.copy(busy = "")
             result.fold(

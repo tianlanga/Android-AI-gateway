@@ -161,6 +161,7 @@ data class CustomProviderConfig(
     val baseUrl: String,
     val apiKeys: List<String>,
     val protocol: String = PROTOCOL_OPENAI,
+    val userAgent: String = "",
     /** 手填或从 `/v1/models` 拉取的模型名列表。 */
     val models: List<String> = emptyList(),
 ) {
@@ -172,6 +173,7 @@ data class CustomProviderConfig(
         addProperty("baseUrl", baseUrl)
         add("apiKeys", JsonArray().apply { apiKeys.forEach { add(it) } })
         addProperty("protocol", protocol)
+        addProperty("userAgent", userAgent)
         add("models", JsonArray().apply { models.forEach { add(it) } })
     }
 
@@ -190,6 +192,7 @@ data class CustomProviderConfig(
                 baseUrl = baseUrl,
                 apiKeys = keys,
                 protocol = obj.get("protocol")?.asString.orEmpty().ifEmpty { PROTOCOL_OPENAI },
+                userAgent = obj.get("userAgent")?.asString.orEmpty(),
                 models = models,
             )
         }

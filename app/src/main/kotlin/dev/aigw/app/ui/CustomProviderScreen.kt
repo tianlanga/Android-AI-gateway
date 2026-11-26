@@ -47,7 +47,7 @@ fun CustomProviderScreen(
     existingKeys: List<String>,
     onSave: (CustomProviderConfig) -> Unit,
     onDelete: ((String) -> Unit)?,
-    onFetchModels: (baseUrl: String, apiKey: String, onResult: (List<String>, String) -> Unit) -> Unit,
+    onFetchModels: (baseUrl: String, apiKey: String, userAgent: String, onResult: (List<String>, String) -> Unit) -> Unit,
     onBack: () -> Unit,
 ) {
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
@@ -56,6 +56,7 @@ fun CustomProviderScreen(
     var keyEdited by remember { mutableStateOf(existing != null) }
     var baseUrl by remember { mutableStateOf(existing?.baseUrl.orEmpty()) }
     var protocol by remember { mutableStateOf(existing?.protocol ?: CustomProviderConfig.PROTOCOL_OPENAI) }
+    var userAgent by remember { mutableStateOf(existing?.userAgent.orEmpty()) }
     var apiKeysText by remember { mutableStateOf(existingKeys.joinToString("\n")) }
     var modelsText by remember { mutableStateOf(existing?.models.orEmpty().joinToString("\n")) }
     var advanced by remember { mutableStateOf(existing != null) }
@@ -159,6 +160,15 @@ fun CustomProviderScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
+                value = userAgent,
+                onValueChange = { userAgent = it.replace("\r", "").replace("\n", "") },
+                label = { Text("User-Agent（可选）") },
+                placeholder = { Text("填写供应商要求的 UA") },
+                supportingText = { Text("用于获取模型、对话及语音转写；留空使用默认 UA") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
                 value = apiKeysText,
                 onValueChange = { apiKeysText = it },
                 label = { Text("API Key") },
@@ -183,7 +193,7 @@ fun CustomProviderScreen(
                             else -> {
                                 fetchError = ""
                                 fetching = true
-                                onFetchModels(baseUrlValue, firstKey) { list, message ->
+                                onFetchModels(baseUrlValue, firstKey, userAgent.trim()) { list, message ->
                                     fetching = false
                                     if (message.isEmpty()) fetched = list else fetchError = message
                                 }
@@ -299,6 +309,7 @@ fun CustomProviderScreen(
                                 apiKeys = apiKeysText.lines(),
                                 models = parsedModels,
                                 protocol = protocol,
+                                userAgent = userAgent.trim(),
                             ),
                         )
                     }
