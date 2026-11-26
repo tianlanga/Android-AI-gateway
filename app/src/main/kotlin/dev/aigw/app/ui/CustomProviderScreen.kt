@@ -55,6 +55,7 @@ fun CustomProviderScreen(
     var key by remember { mutableStateOf(existing?.key.orEmpty()) }
     var keyEdited by remember { mutableStateOf(existing != null) }
     var baseUrl by remember { mutableStateOf(existing?.baseUrl.orEmpty()) }
+    var protocol by remember { mutableStateOf(existing?.protocol ?: CustomProviderConfig.PROTOCOL_OPENAI) }
     var apiKeysText by remember { mutableStateOf(existingKeys.joinToString("\n")) }
     var modelsText by remember { mutableStateOf(existing?.models.orEmpty().joinToString("\n")) }
     var advanced by remember { mutableStateOf(existing != null) }
@@ -120,6 +121,15 @@ fun CustomProviderScreen(
 
         SectionCard {
             SectionLabel("连接")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChoiceChip(text = "Chat Completions", selected = protocol == CustomProviderConfig.PROTOCOL_OPENAI,
+                    onClick = { protocol = CustomProviderConfig.PROTOCOL_OPENAI })
+                ChoiceChip(text = "Responses", selected = protocol == "responses",
+                    onClick = { protocol = "responses" })
+            }
+            if (protocol == "responses") {
+                Text("Responses 兼容模式：等待上游完成后返回；客户端流式请求会转换为 SSE，非实时逐字输出。")
+            }
             OutlinedTextField(
                 value = name,
                 onValueChange = { value ->
@@ -142,7 +152,7 @@ fun CustomProviderScreen(
                         text = if (normalizedBase.isEmpty()) {
                             "域名或带 /v1 的地址都行，/v1 会自动补齐"
                         } else {
-                            "实际请求 $normalizedBase/chat/completions"
+                            "实际请求 $normalizedBase/${if (protocol == "responses") "responses" else "chat/completions"}"
                         },
                     )
                 },
@@ -288,6 +298,7 @@ fun CustomProviderScreen(
                                 baseUrl = baseUrlValue,
                                 apiKeys = apiKeysText.lines(),
                                 models = parsedModels,
+                                protocol = protocol,
                             ),
                         )
                     }

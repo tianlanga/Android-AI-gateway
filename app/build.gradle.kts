@@ -31,7 +31,7 @@ android {
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "dev.aigw.app"
+        applicationId = "dev.aigw.app.responses"
         minSdk = 26
         targetSdk = 36
         versionCode = 238

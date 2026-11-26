@@ -69,8 +69,15 @@ class CustomProvider(
         val streaming = isStreaming(openAiBody)
         val model = requestedModel(openAiBody)
 
+        val responses = config.protocol == "responses"
+        val requestBody = try {
+            if (responses) ResponsesAdapter.request(openAiBody) else openAiBody
+        } catch (e: Exception) {
+            return FailedChatCall(400, e.message ?: "Responses 请求转换失败")
+        }
+        val endpoint = if (responses) "${normalizeBaseUrl(config.baseUrl)}/responses" else chatUrl(config.baseUrl)
         val conn = try {
-            openConnection(chatUrl(config.baseUrl), key, openAiBody, "POST")
+            openConnection(endpoint, key, requestBody, "POST")
         } catch (e: Exception) {
             return FailedChatCall(0, e.message ?: "连接失败")
         }
@@ -103,8 +110,13 @@ class CustomProvider(
             return AggregatedChatCall(status, aggregated)
         }
 
-        val text = runCatching { stream.use { HttpSupport.readLimited(it) } }.getOrDefault("")
+        val raw = runCatching { stream.use { HttpSupport.readLimited(it) } }.getOrDefault("")
         conn.disconnect()
+        val text = try {
+            if (responses) ResponsesAdapter.completion(raw) else raw
+        } catch (e: Exception) {
+            return FailedChatCall(502, e.message ?: "Responses 响应转换失败")
+        }
         // 200 但空 body（代理吞响应、上游静默拒绝）：当成功会让客户端「输出完成却什么都没有」
         if (text.isBlank()) return emptyUpstreamFailure(status, contentType, text)
         // 非流式响应必须是 OpenAI completion；HTML 登录页之类不能当回复透传
@@ -264,7 +276,7 @@ class CustomProvider(
         fun normalizeBaseUrl(raw: String): String {
             var base = raw.trim().trimEnd('/')
             if (base.isEmpty()) return ""
-            for (suffix in listOf("/chat/completions", "/audio/transcriptions", "/models")) {
+            for (suffix in listOf("/chat/completions", "/audio/transcriptions", "/responses", "/models")) {
                 if (base.length > suffix.length && base.endsWith(suffix, ignoreCase = true)) {
                     base = base.substring(0, base.length - suffix.length).trimEnd('/')
                 }
