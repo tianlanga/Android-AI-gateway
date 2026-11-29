@@ -8,6 +8,11 @@ object CredentialExport {
 
     /** Only known primary credentials, never guess a refresh token or a nested session. */
     fun token(account: ProviderAccount): String? {
+        if (account.providerId == "trae") {
+            return runCatching {
+                dev.aigw.core.provider.trae.TraeAccount.parse(account.secret).accessToken.takeIf { it.isNotBlank() }
+            }.getOrNull()
+        }
         val fields = when {
             account.providerId.startsWith("custom:") -> listOf("apiKey")
             account.providerId == "copilot" -> listOf("githubToken")

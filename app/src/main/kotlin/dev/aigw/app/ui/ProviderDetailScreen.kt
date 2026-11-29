@@ -220,17 +220,17 @@ fun ProviderDetailScreen(
             }
         }
 
-        // Separate section also covers providers that manage their own account cards.
-        if (accounts.isNotEmpty()) {
+        // Built-in providers only; custom provider keys are already editable.
+        if (accounts.isNotEmpty() && !providerId.startsWith(ProviderUiRegistry.CUSTOM_PREFIX)) {
             SectionCard {
-                SectionLabel("导出账号凭证")
+                SectionLabel("导出内置供应商账号凭证")
                 Text("含登录凭证，仅复制到本机剪贴板。JSON 保留完整字段；Token 可能过期且不含刷新信息。不同供应商导入格式不同，完整迁移请使用账号备份。")
                 PagedAccountList(accounts, keyOf = { it.uid }) { _, account ->
                     var pendingExport by remember(account.uid) { mutableStateOf<Boolean?>(null) }
                     Text(account.nickname.ifEmpty { account.uid })
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         LinkText("复制 JSON") { pendingExport = false }
-                        LinkText("复制 Token / Key") { pendingExport = true }
+                        LinkText("复制 Access Token") { pendingExport = true }
                     }
                     if (pendingExport != null) {
                         androidx.compose.material3.AlertDialog(
