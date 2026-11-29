@@ -1554,6 +1554,26 @@ class AppViewModel(
         }.getOrDefault("")
     }
 
+    /** Invoked only after the user confirms a local clipboard export. */
+    fun copyAccountCredential(providerId: String, uid: String, tokenOnly: Boolean) {
+        val account = engine.account(providerId, uid)
+        val text = account?.let {
+            if (tokenOnly) dev.aigw.core.provider.CredentialExport.token(it)
+            else dev.aigw.core.provider.CredentialExport.json(it)
+        }
+        if (text.isNullOrBlank()) {
+            notice("该账号没有可导出的此类凭证，请选择 JSON 或使用账号备份")
+            return
+        }
+        val clipboard = app.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clip = android.content.ClipData.newPlainText("网关账号凭证", text)
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+        clipboard.setPrimaryClip(clip)
+        notice("凭证已复制到剪贴板，请勿分享；Token 不包含刷新信息，备份建议使用 JSON")
+    }
+
     /** 读自定义供应商已保存的模型列表。 */
     fun customModels(providerId: String): List<String> {
         val provider = engine.registry.get(providerId) as? CustomProvider ?: return emptyList()
