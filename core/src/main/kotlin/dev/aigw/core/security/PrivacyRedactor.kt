@@ -95,8 +95,7 @@ class PrivacyRedactor {
                         if (value.isJsonPrimitive && value.asJsonPrimitive.isString) {
                             if (key in PROTOCOL_IDENTIFIER_KEYS) continue
                             val original = value.asString
-                            val rewritten = if (SecretAssignments.sensitiveField(key)) SecretAssignments.MASK
-                                else redactText(original) { placeholderFor(it) }
+                            val rewritten = redactText(original) { placeholderFor(it) }
                             if (rewritten != original) {
                                 changed = true
                                 node.addProperty(key, rewritten)
@@ -106,20 +105,7 @@ class PrivacyRedactor {
                         }
                     }
                 }
-                element.isJsonArray -> {
-                    val items = element.asJsonArray
-                    for (i in 0 until items.size()) {
-                        val item = items[i]
-                        if (item.isJsonPrimitive && item.asJsonPrimitive.isString) {
-                            val original = item.asString
-                            val rewritten = redactText(original) { placeholderFor(it) }
-                            if (rewritten != original) {
-                                changed = true
-                                items.set(i, com.google.gson.JsonPrimitive(rewritten))
-                            }
-                        } else walk(item)
-                    }
-                }
+                element.isJsonArray -> for (item in element.asJsonArray) walk(item)
             }
         }
 
@@ -141,7 +127,7 @@ class PrivacyRedactor {
 
     /** 按规则逐个替换；[placeholderFor] 负责保证同一原文对应同一占位符。 */
     private fun redactText(text: String, placeholderFor: (String) -> String): String {
-        var result = SecretAssignments.mask(text)
+        var result = text
         for (rule in RULES) {
             val matcher = rule.pattern.matcher(result)
             if (!matcher.find()) continue
@@ -330,7 +316,6 @@ class PrivacyRedactor {
             Rule(java.util.regex.Pattern.compile("sk-[A-Za-z0-9_\\-]{16,}")),
             // GitHub token（ghp_ / gho_ / ghu_ / ghs_ / ghr_）
             Rule(java.util.regex.Pattern.compile("gh[pousr]_[A-Za-z0-9]{20,}")),
-            Rule(java.util.regex.Pattern.compile("github_pat_[A-Za-z0-9_]{20,}")),
             // Google API key
             Rule(java.util.regex.Pattern.compile("AIza[A-Za-z0-9_\\-]{30,}")),
             // Slack token

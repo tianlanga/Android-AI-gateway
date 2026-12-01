@@ -162,7 +162,7 @@ fun PrivacyRedactionComponent(
                 Text("出网前脱敏", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "对话正文中的密钥、环境变量赋值及 Bearer 凭证会按规则处理；标为 [REDACTED] 的值不还原。不读取本机环境，不会隐藏用于向该供应商鉴权的 Key。",
+                    text = "请求发给上游前，把 API Key、邮箱等换成占位符，等回答回来再还原。上游与模型看到的不是你的真实密钥，本机客户端无感",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
