@@ -1586,6 +1586,20 @@ class GatewayEngine(
         }
     }
 
+    /** Batch credentials are added without replacing existing accounts or triggering sign-in rewards. */
+    @Synchronized
+    fun importBatchItem(providerId: String, raw: String): Boolean? {
+        val provider = registry.get(providerId) ?: return false
+        return try {
+            val account = provider.importCredentials(raw) ?: return false
+            if (pool.account(providerId, account.uid) != null) return null
+            pool.upsert(account)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /** 直接把账号写入账号池（自定义供应商手动添加 key 时用）。 */
     fun addAccount(providerId: String, uid: String, nickname: String, secret: String): LoginOutcome {
         if (registry.get(providerId) == null) return LoginOutcome(LoginState.FAILED, error = "未知供应商")

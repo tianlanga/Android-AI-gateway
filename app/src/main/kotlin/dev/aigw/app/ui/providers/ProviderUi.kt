@@ -88,6 +88,8 @@ class ProviderUiActions(
         { _, _, _, _, _ -> },
     /** 粘贴凭证 JSON 导入。 */
     val onImport: (providerId: String, raw: String) -> Unit = { _, _ -> },
+    /** 批量导入 JSON、token、回调链接或 CSV。 */
+    val onBatchImport: (providerId: String, raw: String) -> Unit = { _, _ -> },
     /** 刷新额度；uid 为空表示刷新该供应商全部账号。 */
     val onRefreshCredits: (providerId: String, uid: String?) -> Unit = { _, _ -> },
     /** 执行供应商专属动作（签到、兑换码等）。 */

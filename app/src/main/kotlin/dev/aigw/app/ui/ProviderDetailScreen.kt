@@ -136,6 +136,7 @@ fun ProviderDetailScreen(
                 }
             },
             onImport = { id, raw -> viewModel.importCredentials(id, raw) },
+            onBatchImport = { id, raw -> viewModel.importCredentialsBatch(id, raw) },
             onAddCustomAccount = { id, nickname, apiKey, models -> viewModel.addCustomAccount(id, nickname, apiKey, models) },
             onRenameAccount = { id, uid, nickname -> viewModel.renameAccount(id, uid, nickname) },
             accountApiKeyOf = { id, uid -> viewModel.accountApiKey(id, uid) },
@@ -208,6 +209,9 @@ fun ProviderDetailScreen(
     ) {
         // LoginEntry 自带卡片，这里不再包一层，避免双层卡片
         ui.LoginEntry(accounts, actions)
+        if (providerId in setOf("raccoon", "trae", "codebuddy", "cline", "catpaw", "copilot", "chatgpt", "today", "longcat")) {
+            CredentialBatchCard(providerId, state.busy.isNotEmpty()) { actions.onBatchImport(providerId, it) }
+        }
 
         // 账号列表由供应商组件自管（如 WorkBuddy 按国内外分区）时，不再重复渲染通用账号卡
         if (accounts.isNotEmpty() && !ui.managesOwnAccounts) {

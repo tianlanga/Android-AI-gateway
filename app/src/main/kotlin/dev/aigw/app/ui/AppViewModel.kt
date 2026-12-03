@@ -1514,6 +1514,37 @@ class AppViewModel(
         }
     }
 
+    fun importCredentialsBatch(providerId: String, raw: String) {
+        if (_state.value.busy.isNotEmpty()) return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = "正在批量导入")
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val batch = dev.aigw.core.provider.CredentialBatch.parse(providerId, raw)
+                    var added = 0
+                    var failed = 0
+                    var skipped = batch.skipped
+                    for (item in batch.entries) {
+                        when (engine.importBatchItem(providerId, item)) {
+                            true -> added++
+                            false -> failed++
+                            null -> skipped++
+                        }
+                    }
+                    "批量导入：新增 $added、失败 $failed、跳过 $skipped"
+                }
+                notice(result)
+                refresh()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                notice("无法读取批次，请检查文件格式或条数限制")
+            } finally {
+                _state.value = _state.value.copy(busy = "")
+            }
+        }
+    }
+
     /** 添加自定义供应商账号：每个 key 一个账号，名称可选（默认用供应商名）；同时保存供应商的模型列表。 */
     fun addCustomAccount(providerId: String, nickname: String, apiKey: String, models: List<String>) = action {
         val key = apiKey.trim()

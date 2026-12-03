@@ -416,7 +416,17 @@ class RaccoonProvider(
     override fun importCredentials(raw: String): ProviderAccount? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
-        return completeWebLogin(trimmed)
+        if (trimmed.contains("authorization_code=")) return completeWebLogin(trimmed)
+        val json = if (trimmed.startsWith("{")) trimmed else JsonObject().apply {
+            addProperty("accessToken", trimmed)
+        }.toString()
+        val credential = parse(ProviderAccount(id, "", "", json)) ?: return null
+        val issuer = jwtClaim(credential.accessToken, "iss")
+        val subject = jwtClaim(credential.accessToken, "user_id", "userId", "uid", "sub")
+        val expiry = jwtClaimLong(credential.accessToken, "exp") ?: 0L
+        require(issuer == "xiaohuanxiong.com/iam" && subject.isNotBlank() && expiry > 0) { "不是可识别的小浣熊 Access Token" }
+        require(expiry > nowMillis() / 1000 || credential.refreshToken.isNotBlank()) { "Access Token 已过期且没有 Refresh Token" }
+        return toProviderAccount(credential.copy(userId = subject, expiresAt = expiry))
     }
 
     /** 供应商专属动作（web 通道）。 */
