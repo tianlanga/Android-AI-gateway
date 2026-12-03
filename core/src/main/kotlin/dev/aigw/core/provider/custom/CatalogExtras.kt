@@ -12,5 +12,9 @@ internal fun catalogExtras(item: JsonObject): Map<String, String> = buildMap {
         if (aliases.any { it in caps || field("supports_$it")?.lowercase() in setOf("true", "yes", "1") }) put(key, "true")
     }
     (field("rate") ?: field("model_ratio"))?.takeIf { it.isNotBlank() }?.let { put("rate", it.take(128)) }
+    (field("rateDiscount") ?: field("rate_discount"))?.takeIf { it.isNotBlank() }?.let { discount ->
+        put("rateDiscount", discount.take(128))
+        (field("rateDiscountTag") ?: field("rate_discount_tag"))?.takeIf { it.isNotBlank() }?.let { put("rateDiscountTag", it.take(256)) }
+    }
     field("max_output_tokens")?.toLongOrNull()?.takeIf { it > 0 }?.let { put("maxOutput", it.toString()) }
 }

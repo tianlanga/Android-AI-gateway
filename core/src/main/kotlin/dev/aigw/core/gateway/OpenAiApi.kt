@@ -68,6 +68,10 @@ internal object OpenAiApi {
                 extra["note"]?.takeIf { it.isNotBlank() }?.let { addProperty("description", it) }
                 extra["vendor"]?.takeIf { it.isNotBlank() }?.let { addProperty("vendor", it) }
                 extra["rate"]?.takeIf { it.isNotBlank() }?.let { addProperty("rate", it) }
+                extra["rateDiscount"]?.takeIf { it.isNotBlank() }?.let { discount ->
+                    addProperty("rateDiscount", discount)
+                    extra["rateDiscountTag"]?.takeIf { it.isNotBlank() }?.let { addProperty("rateDiscountTag", it) }
+                }
 
                 // 价格按「每百万 token 美元」输出，与价格表同口径；
                 // 未配价格的模型**不输出 pricing 字段**（不拿 0 假装免费）
