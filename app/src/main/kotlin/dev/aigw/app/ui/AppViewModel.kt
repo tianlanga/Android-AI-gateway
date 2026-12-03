@@ -1424,11 +1424,11 @@ class AppViewModel(
     fun fetchCustomModels(baseUrl: String, apiKey: String, onResult: (List<String>, String) -> Unit) {
         val userAgent = engine.settingsRepository.loadCustomProviders()
             .firstOrNull { it.baseUrl == baseUrl && apiKey in it.apiKeys }?.userAgent.orEmpty()
-        fetchCustomModels(baseUrl, apiKey, userAgent, onResult)
+        fetchCustomCatalog(baseUrl, apiKey, userAgent) { onResult(it.models, it.error) }
     }
 
     /** 用当前填写的地址与 Key 拉取模型列表（新建供应商时还没保存也能用）。 */
-    fun fetchCustomModels(baseUrl: String, apiKey: String, userAgent: String, onResult: (List<String>, String) -> Unit) {
+    fun fetchCustomCatalog(baseUrl: String, apiKey: String, userAgent: String, onResult: (dev.aigw.core.provider.custom.ModelFetchResult) -> Unit) {
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = "正在拉取模型")
             val result = withContext(Dispatchers.IO) {
@@ -1436,8 +1436,8 @@ class AppViewModel(
             }
             _state.value = _state.value.copy(busy = "")
             result.fold(
-                onSuccess = { fetched -> onResult(fetched.models, fetched.error) },
-                onFailure = { onResult(emptyList(), it.message ?: "拉取失败") },
+                onSuccess = onResult,
+                onFailure = { onResult(dev.aigw.core.provider.custom.ModelFetchResult(emptyList(), it.message ?: "拉取失败")) },
             )
         }
     }

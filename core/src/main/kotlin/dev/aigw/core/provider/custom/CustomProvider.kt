@@ -45,7 +45,7 @@ class CustomProvider(
 
     override fun listModels(account: ProviderAccount?): ProviderModelCatalogView =
         ProviderModelCatalogView(
-            models = config.models.map { ProviderModel(id = it, name = it) },
+            models = config.models.map { ProviderModel(id = it, name = it, extra = config.catalogExtra[it].orEmpty()) },
             fromFallback = false,
             error = "",
         )
@@ -318,14 +318,17 @@ class CustomProvider(
                     ?: return ModelFetchResult(emptyList(), "返回的不是模型列表（可能不是 OpenAI 兼容接口）")
                 val data = obj.arrayOrNull("data")
                     ?: return ModelFetchResult(emptyList(), "返回里没有 data 字段（可能不是 OpenAI 兼容接口）")
+                val extras = mutableMapOf<String, Map<String, String>>()
                 val models = data.mapNotNull { element ->
                     val item = runCatching { element.asJsonObject }.getOrNull() ?: return@mapNotNull null
-                    item.get("id")?.asString?.takeIf { it.isNotEmpty() }
+                    item.get("id")?.asString?.takeIf { it.isNotEmpty() }?.also { id ->
+                        catalogExtras(item).takeIf { it.isNotEmpty() }?.let { extras[id] = it }
+                    }
                 }
                 if (models.isEmpty()) {
                     ModelFetchResult(emptyList(), "上游没有返回任何模型，换一个 Key 或手动填写模型 id")
                 } else {
-                    ModelFetchResult(models, "")
+                    ModelFetchResult(models, "", extras)
                 }
             } catch (e: Exception) {
                 ModelFetchResult(emptyList(), "拉取失败：${e.message ?: "未知错误"}")
@@ -420,4 +423,5 @@ class CustomProvider(
 data class ModelFetchResult(
     val models: List<String>,
     val error: String = "",
+    val extras: Map<String, Map<String, String>> = emptyMap(),
 )

@@ -164,6 +164,7 @@ data class CustomProviderConfig(
     val userAgent: String = "",
     /** 手填或从 `/v1/models` 拉取的模型名列表。 */
     val models: List<String> = emptyList(),
+    val catalogExtra: Map<String, Map<String, String>> = emptyMap(),
 ) {
     val providerId: String get() = "custom:$key"
 
@@ -174,6 +175,9 @@ data class CustomProviderConfig(
         add("apiKeys", JsonArray().apply { apiKeys.forEach { add(it) } })
         addProperty("protocol", protocol)
         addProperty("userAgent", userAgent)
+        add("catalogExtra", JsonObject().apply {
+            catalogExtra.forEach { (id, extras) -> add(id, JsonObject().apply { extras.forEach { (k,v) -> addProperty(k,v) } }) }
+        })
         add("models", JsonArray().apply { models.forEach { add(it) } })
     }
 
@@ -194,6 +198,9 @@ data class CustomProviderConfig(
                 protocol = obj.get("protocol")?.asString.orEmpty().ifEmpty { PROTOCOL_OPENAI },
                 userAgent = obj.get("userAgent")?.asString.orEmpty(),
                 models = models,
+                catalogExtra = obj.objOrNull("catalogExtra")?.entrySet()?.filter { it.value.isJsonObject }?.associate { (id, row) ->
+                    id to row.asJsonObject.entrySet().filter { it.value.isJsonPrimitive }.associate { it.key to it.value.asString }
+                }.orEmpty(),
             )
         }
 

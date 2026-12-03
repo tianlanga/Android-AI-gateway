@@ -47,7 +47,7 @@ fun CustomProviderScreen(
     existingKeys: List<String>,
     onSave: (CustomProviderConfig) -> Unit,
     onDelete: ((String) -> Unit)?,
-    onFetchModels: (baseUrl: String, apiKey: String, userAgent: String, onResult: (List<String>, String) -> Unit) -> Unit,
+    onFetchModels: (baseUrl: String, apiKey: String, userAgent: String, onResult: (dev.aigw.core.provider.custom.ModelFetchResult) -> Unit) -> Unit,
     onBack: () -> Unit,
 ) {
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
@@ -56,6 +56,8 @@ fun CustomProviderScreen(
     var keyEdited by remember { mutableStateOf(existing != null) }
     var baseUrl by remember { mutableStateOf(existing?.baseUrl.orEmpty()) }
     var protocol by remember { mutableStateOf(existing?.protocol ?: CustomProviderConfig.PROTOCOL_OPENAI) }
+    var extras by remember { mutableStateOf(existing?.catalogExtra.orEmpty()) }
+    var extrasUrl by remember { mutableStateOf(existing?.baseUrl.orEmpty()) }
     var userAgent by remember { mutableStateOf(existing?.userAgent.orEmpty()) }
     var apiKeysText by remember { mutableStateOf(existingKeys.joinToString("\n")) }
     var modelsText by remember { mutableStateOf(existing?.models.orEmpty().joinToString("\n")) }
@@ -193,9 +195,13 @@ fun CustomProviderScreen(
                             else -> {
                                 fetchError = ""
                                 fetching = true
-                                onFetchModels(baseUrlValue, firstKey, userAgent.trim()) { list, message ->
+                                onFetchModels(baseUrlValue, firstKey, userAgent.trim()) { result ->
                                     fetching = false
-                                    if (message.isEmpty()) fetched = list else fetchError = message
+                                    if (result.error.isEmpty()) {
+                                        extras = result.extras
+                                        extrasUrl = baseUrlValue
+                                        fetched = result.models
+                                    } else fetchError = result.error
                                 }
                             }
                         }
@@ -308,6 +314,7 @@ fun CustomProviderScreen(
                                 baseUrl = baseUrlValue,
                                 apiKeys = apiKeysText.lines(),
                                 models = parsedModels,
+                                catalogExtra = if (CustomProvider.normalizeBaseUrl(extrasUrl) == normalizedBase) extras.filterKeys { it in parsedModels } else emptyMap(),
                                 protocol = protocol,
                                 userAgent = userAgent.trim(),
                             ),
