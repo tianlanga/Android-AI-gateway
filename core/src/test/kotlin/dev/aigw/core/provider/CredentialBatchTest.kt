@@ -6,6 +6,13 @@ import kotlin.test.assertFailsWith
 
 class CredentialBatchTest {
     @Test
+    fun txtPreservesLiteralLinesAndSkipsDuplicates() {
+        val text = "\uFEFF[opaque-token]\r\n  key-b  \n\nkey-b\rkey-c"
+        val parsed = CredentialBatch.parse("cline", text, onePerLine = true)
+        assertEquals(CredentialBatch.Parsed(listOf("[opaque-token]", "key-b", "key-c"), 1), parsed)
+    }
+
+    @Test
     fun csvOnlyReadsTokenColumn() {
         val csv = "\uFEFF序号,密码,备注,Access Token\r\n1,unused,\"note, quoted\",sample-a\r\n2,unused,,\r\n3,unused,,sample-a\r\n4,unused,,sample-b"
         assertEquals(CredentialBatch.Parsed(listOf("sample-a", "sample-b"), 2), CredentialBatch.parse("raccoon", csv))

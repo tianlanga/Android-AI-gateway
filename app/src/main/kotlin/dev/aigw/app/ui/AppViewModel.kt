@@ -1514,13 +1514,13 @@ class AppViewModel(
         }
     }
 
-    fun importCredentialsBatch(providerId: String, raw: String) {
+    fun importCredentialsBatch(providerId: String, raw: String, onePerLine: Boolean) {
         if (_state.value.busy.isNotEmpty()) return
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = "正在批量导入")
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val batch = dev.aigw.core.provider.CredentialBatch.parse(providerId, raw)
+                    val batch = dev.aigw.core.provider.CredentialBatch.parse(providerId, raw, onePerLine)
                     var added = 0
                     var failed = 0
                     var skipped = batch.skipped

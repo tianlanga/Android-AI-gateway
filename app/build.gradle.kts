@@ -34,8 +34,8 @@ android {
         applicationId = "dev.aigw.app.responses"
         minSdk = 26
         targetSdk = 36
-        versionCode = 247
-        versionName = "2.41.3-batch"
+        versionCode = 248
+        versionName = "2.41.3-txt"
     }
 
     buildFeatures {

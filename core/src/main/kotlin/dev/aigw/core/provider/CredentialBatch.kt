@@ -7,10 +7,11 @@ object CredentialBatch {
     const val MAX_ROWS = 100
     data class Parsed(val entries: List<String>, val skipped: Int)
 
-    fun parse(provider: String, raw: String): Parsed {
+    fun parse(provider: String, raw: String, onePerLine: Boolean = false): Parsed {
         require(raw.length <= MAX_CHARS) { "文件或文本过大" }
         val text = raw.trim().removePrefix("\uFEFF").trim()
         val entries = when {
+            onePerLine -> text.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
             text.startsWith("[") -> JsonParser.parseString(text).asJsonArray.map {
                 when {
                     it.isJsonObject -> it.toString()
