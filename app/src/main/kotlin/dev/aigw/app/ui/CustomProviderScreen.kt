@@ -51,9 +51,12 @@ fun CustomProviderScreen(
     onBack: () -> Unit,
 ) {
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
-    // 短名默认随名称派生，用户手动改过之后就不再覆盖
+    // 短名默认随名称派生；编辑时若仍等于旧名称派生值，改名也同步更新。
+    // 只有用户曾手动指定不同短名时才保护自定义值。
     var key by remember { mutableStateOf(existing?.key.orEmpty()) }
-    var keyEdited by remember { mutableStateOf(existing != null) }
+    var keyEdited by remember {
+        mutableStateOf(existing != null && existing.key != CustomProviderConfig.deriveKey(existing.name))
+    }
     var baseUrl by remember { mutableStateOf(existing?.baseUrl.orEmpty()) }
     var apiKeysText by remember { mutableStateOf(existingKeys.joinToString("\n")) }
     var modelsText by remember { mutableStateOf(existing?.models.orEmpty().joinToString("\n")) }

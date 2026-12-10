@@ -47,6 +47,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -72,6 +74,8 @@ import dev.aigw.core.provider.RoutedModel
 fun ModelsScreen(state: AppUiState, viewModel: AppViewModel) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    var modelQuery by rememberSaveable { mutableStateOf("") }
+    var onlyExposed by rememberSaveable { mutableStateOf(false) }
     // 按 routePrefix 分组：区域型供应商（如 WorkBuddy 国内与国外）各成一个分组。
     //
     // **只列已登录（有启用账号）的供应商**：没有账号时各家给的是内置兜底目录，
@@ -170,6 +174,24 @@ fun ModelsScreen(state: AppUiState, viewModel: AppViewModel) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
+            OutlinedTextField(
+                value = modelQuery,
+                onValueChange = { modelQuery = it },
+                label = { Text("筛选模型（名称或 ID）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("只显示开放名单", style = MaterialTheme.typography.labelLarge)
+                Switch(
+                    checked = onlyExposed,
+                    onCheckedChange = { onlyExposed = it },
+                )
+            }
             // 顶部细条流式进度指示
             AnimatedVisibility(
                 visible = state.modelsLoading,
@@ -211,7 +233,12 @@ fun ModelsScreen(state: AppUiState, viewModel: AppViewModel) {
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (grouped.isEmpty()) {
+            if (grouped.isEmpty() || (onlyExposed && exposure.exposed.isEmpty()) ||
+                grouped.values.flatten().none { model ->
+                    (!onlyExposed || exposure.allows(model.fullId)) &&
+                        (modelQuery.isBlank() || model.fullId.contains(modelQuery.trim(), ignoreCase = true) ||
+                            model.model.name.contains(modelQuery.trim(), ignoreCase = true))
+                }) {
                 if (state.modelsLoading) {
                     // 首屏流式载入中骨架屏
                     val loadingList = pendingProviders.toList().ifEmpty { listOf("loading_1", "loading_2") }
@@ -223,9 +250,9 @@ fun ModelsScreen(state: AppUiState, viewModel: AppViewModel) {
                     item(key = "empty") {
                         SectionCard(enterIndex = 1) {
                             EmptyHint(
-                                title = "还没有模型",
-                                message = "无可用账号的供应商不会返回动态模型；可以先刷新试试。",
-                                actionLabel = "重新拉取",
+                                title = if (onlyExposed || modelQuery.isNotBlank()) "没有匹配的模型" else "还没有模型",
+                                message = if (onlyExposed && exposure.exposed.isEmpty()) "开放名单目前为空，请关闭筛选或在名单模式下勾选模型。" else if (modelQuery.isNotBlank() || onlyExposed) "试试修改搜索内容或筛选条件。" else "无可用账号的供应商不会返回动态模型；可以先刷新试试。",
+                                actionLabel = if (modelQuery.isBlank() && !onlyExposed) "重新拉取" else "",
                                 onAction = { viewModel.refreshModels(forceRefresh = true) },
                             )
                         }
@@ -241,7 +268,13 @@ fun ModelsScreen(state: AppUiState, viewModel: AppViewModel) {
                     )
                 }
                 // 已加载的模型按组展示
-                for ((routePrefix, models) in grouped) {
+                for ((routePrefix, groupModels) in grouped) {
+                    val models = groupModels.filter { model ->
+                        (!onlyExposed || exposure.allows(model.fullId)) &&
+                            (modelQuery.isBlank() || model.fullId.contains(modelQuery.trim(), ignoreCase = true) ||
+                                model.model.name.contains(modelQuery.trim(), ignoreCase = true))
+                    }
+                    if (models.isEmpty()) continue
                     val title = models.firstOrNull()?.providerName ?: routePrefix
                     val allExposed = models.isNotEmpty() && models.all { exposure.allows(it.fullId) }
                     // 这一组本轮没拉到上游、用的是上次成功的清单：明确标注，不能让旧清单冒充实时结果
