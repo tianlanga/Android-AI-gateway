@@ -46,6 +46,8 @@ data class AccountStatus(
      * 另一个账号身上，「优先」标就会带着跑。这里比的是「实际位置 vs 默认位置」。
      */
     val raised: Boolean = false,
+    /** 上游报过额度不足：仍可用，但排序时排到最后，界面会提示。 */
+    val quotaExhausted: Boolean = false,
 ) {
     val usable: Boolean get() = !disabled && enabled
 }
@@ -81,6 +83,13 @@ private class Entry(var account: ProviderAccount) {
      * 积分类报的是过期，两者语义都是「过了这一刻未用就作废」。
      */
     var resetAtMillis: Long = 0
+
+    /**
+     * 额度耗尽标记：上游明确报过「额度不足/余额不够」。
+     *
+     * 不是不可用（凭证有效），只是排序时一律靠后，直到余额刷新出正值或该账号成功一次。
+     */
+    var quotaExhausted: Boolean = false
 
     fun healthy(): Boolean = !disabled && enabled
 }
@@ -203,10 +212,14 @@ class AccountPool(
             .filter { providerId == null || it.value.account.providerId == providerId }
         // 每个 provider 内部的默认顺序（uid 字典序）与当前顺序，用来判断哪些号真的被提上去了
         val byProvider = matched.groupBy { it.value.account.providerId }
+        // 「优先」标记只看优先级顺序，不含额度耗尽因素：耗尽只是自动靠后，不算用户提权
+        val priorityOrder = compareByDescending<MutableMap.MutableEntry<String, Entry>> { it.value.priority }
+            .thenBy { it.key }
         matched
             .sortedWith(
-                compareByDescending<MutableMap.MutableEntry<String, Entry>> { it.value.priority }
-                    .thenBy { it.key },
+                // 额度耗尽的排到最后（与选号顺序一致），其余仍按优先级
+                compareBy<MutableMap.MutableEntry<String, Entry>> { it.value.quotaExhausted }
+                    .then(priorityOrder),
             )
             .map { entry ->
                 val provider = entry.value.account.providerId
@@ -217,10 +230,7 @@ class AccountPool(
                         providerId = provider,
                         uid = entry.value.account.uid,
                         priority = entry.value.priority,
-                        sorted = group.sortedWith(
-                            compareByDescending<MutableMap.MutableEntry<String, Entry>> { it.value.priority }
-                                .thenBy { it.key },
-                        ).map { it.value },
+                        sorted = group.sortedWith(priorityOrder).map { it.value },
                     ),
                 )
             }
@@ -320,6 +330,8 @@ class AccountPool(
             entry.detail = detail
             entry.creditUnit = unit
             entry.resetAtMillis = resetAtMillis
+            // 刷新出正余额说明额度已恢复；0 或未知则保留耗尽标记，等下一次成功请求再解除
+            if (known && credits > 0) entry.quotaExhausted = false
             true
         }
         if (found) persistState(providerId, uid)
@@ -393,6 +405,7 @@ class AccountPool(
                 credits = entry.credits,
                 creditsKnown = entry.creditsKnown,
                 resetAtMillis = entry.resetAtMillis,
+                exhausted = entry.quotaExhausted,
             )
         }
         if (candidates.isEmpty()) return@read null
@@ -431,6 +444,34 @@ class AccountPool(
     /** 清掉该账号的本地冷却（成功一次或换了新凭证都该解除）。 */
     fun clearCooldown(providerId: String, uid: String) {
         cooldowns.remove("$providerId/$uid")
+    }
+
+    /**
+     * 上游报额度不足：把账号标成「额度耗尽」。
+     *
+     * 只是排序靠后（可见余额为 0 时同理），不改 enabled/disabled，界面开关保持原样；
+     * 下一次额度刷新拿到正余额或该账号成功应答时自动解除。
+     */
+    fun markQuotaExhausted(providerId: String, uid: String, reason: String = "") {
+        val changed = lock.write {
+            val entry = entries[keyOf(providerId, uid)] ?: return@write false
+            if (entry.quotaExhausted) return@write false
+            entry.quotaExhausted = true
+            if (reason.isNotEmpty() && !entry.disabled) entry.reason = reason
+            true
+        }
+        if (changed) persistState(providerId, uid)
+    }
+
+    /** 解除「额度耗尽」标记（额度刷新出正余额、或该账号成功应答一次）。 */
+    fun clearQuotaExhausted(providerId: String, uid: String) {
+        val changed = lock.write {
+            val entry = entries[keyOf(providerId, uid)] ?: return@write false
+            if (!entry.quotaExhausted) return@write false
+            entry.quotaExhausted = false
+            true
+        }
+        if (changed) persistState(providerId, uid)
     }
 
     /** 当前仍在冷却中的账号：`providerId/uid` → 剩余毫秒。 */
@@ -498,6 +539,7 @@ class AccountPool(
         disabled = entry.disabled,
         enabled = entry.enabled,
         priority = entry.priority,
+        quotaExhausted = entry.quotaExhausted,
     )
 
     private fun keyOf(providerId: String, uid: String) = "$providerId/$uid"
@@ -537,6 +579,7 @@ class AccountPool(
         addProperty("enabled", entry.enabled)
         addProperty("reason", entry.reason)
         addProperty("priority", entry.priority)
+        addProperty("quotaExhausted", entry.quotaExhausted)
     }
 
     private fun load() {
@@ -554,6 +597,7 @@ class AccountPool(
                 entry.enabled = state.get("enabled")?.asBoolean ?: true
                 entry.reason = state.get("reason")?.asString.orEmpty()
                 entry.priority = state.get("priority")?.asInt ?: 0
+                entry.quotaExhausted = state.get("quotaExhausted")?.asBoolean ?: false
             }
             entries[keyOf(account.providerId, account.uid)] = entry
         }

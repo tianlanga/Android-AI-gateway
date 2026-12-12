@@ -756,6 +756,10 @@ class GatewayHttpServer(
                     // 到这里才是上游侧错误：计入熔断与健康指标
                     cb.recordFailure()
                     modelBreaker.recordFailure()
+                    // 额度不足：标成耗尽排到最后，比短冷却更持久地避开它
+                    if (failure.kind == ErrorKind.QUOTA) {
+                        engine.pool.markQuotaExhausted(currentRoute.providerId, account.uid, failure.message)
+                    }
                     // 上游刚报错：把这个账号晾一会儿，避免下一个请求立刻又选中它
                     engine.pool.coolDown(currentRoute.providerId, account.uid, failoverCfg.accountCooldownMs)
                     pMetrics.record(false, elapsed, failure.kind.name)
@@ -852,6 +856,10 @@ class GatewayHttpServer(
                     providerLastError = error.message
                     lastHttpStatus = call.status
                     failureKinds.add(error.kind)
+                    // 额度不足：把该账号标成「额度耗尽」排到最后，下个请求不再优先撞它
+                    if (error.kind == ErrorKind.QUOTA) {
+                        engine.pool.markQuotaExhausted(currentRoute.providerId, account.uid, error.message)
+                    }
                     finishActiveRequest()
                     gateHandle.release()
                     continue
@@ -879,6 +887,8 @@ class GatewayHttpServer(
                 modelBreaker.recordSuccess()
                 engine.modelCooldownOf().clear(currentRoute.providerId, resolvedModel)
                 engine.pool.clearCooldown(currentRoute.providerId, account.uid)
+                // 成功应答说明额度确实可用：解除之前的「额度耗尽」标记
+                engine.pool.clearQuotaExhausted(currentRoute.providerId, account.uid)
                 pMetrics.record(true, System.currentTimeMillis() - attemptStart)
                 val transparentModel = requestedModel
                 // 绑定会话亲和：下一轮同一会话优先落在这个账号上，保住上游前缀缓存。
@@ -1111,6 +1121,7 @@ class GatewayHttpServer(
                                 continue
                             }
                             engine.pool.clearCooldown(route.providerId, current.uid)
+                            engine.pool.clearQuotaExhausted(route.providerId, current.uid)
                             val payload = imageResponseBody(result, responseFormat)
                             recordCall(
                                 newCompletionId(), route.providerId, requestedModel, current.uid, current.nickname,
@@ -1309,6 +1320,7 @@ class GatewayHttpServer(
                         is MediaCall.Success -> {
                             val text = outcome.value.text
                             engine.pool.clearCooldown(route.providerId, current.uid)
+                            engine.pool.clearQuotaExhausted(route.providerId, current.uid)
                             val payload = transcriptionResponseBody(outcome.value, responseFormat)
                             recordCall(
                                 newCompletionId(), route.providerId, requestedModel, current.uid, current.nickname,

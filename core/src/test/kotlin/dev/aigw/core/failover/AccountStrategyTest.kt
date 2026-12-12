@@ -103,4 +103,18 @@ class AccountStrategyTest {
             assertEquals(emptyList<String>(), orderAccounts(emptyList(), strategy))
         }
     }
+
+    @Test
+    fun `额度耗尽的账号在任何策略下都排到最后`() {
+        val candidates = listOf(
+            AccountCandidate("a", priority = 100, credits = 9999, creditsKnown = true),
+            AccountCandidate("b", priority = 0, exhausted = true),
+            AccountCandidate("c", priority = 1, credits = 1, creditsKnown = true),
+        )
+        for (strategy in AccountStrategy.values()) {
+            val order = orderAccounts(candidates, strategy, rotationCursor = 1, nowMillis = 1_000L)
+            assertEquals("b", order.last(), "策略 $strategy 应把额度耗尽的 b 放最后")
+            assertEquals(setOf("a", "b", "c"), order.toSet())
+        }
+    }
 }

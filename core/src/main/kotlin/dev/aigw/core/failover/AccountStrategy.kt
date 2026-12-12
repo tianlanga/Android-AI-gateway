@@ -26,6 +26,13 @@ data class AccountCandidate(
     val creditsKnown: Boolean = false,
     /** 额度重置时刻（毫秒，0 未知）。 */
     val resetAtMillis: Long = 0L,
+    /**
+     * 额度已耗尽/不足以再发起请求（上游报过额度不足）。
+     *
+     * 这类账号不是「不可用」——凭证仍有效，额度也可能稍后恢复——但一定排在还有额度的账号之后：
+     * 先撞它只会白挨一次失败。除 ROTATE 外所有策略都把 [exhausted] 的排到最后。
+     */
+    val exhausted: Boolean = false,
 )
 
 /**
@@ -43,38 +50,43 @@ fun orderAccounts(
     nowMillis: Long = System.currentTimeMillis(),
 ): List<String> {
     if (candidates.isEmpty()) return emptyList()
+    // 额度耗尽的账号先整体沉底（ROTATE 也遵循：轮询不该把额度不足的号轮回最前，
+    // 否则每轮都要白撞一次失败）。分组后再各按原策略排序，组内顺序保持不变。
+    val (exhausted, available) = candidates.partition { it.exhausted }
     val ordered = when (strategy) {
         // priority 是用户手动排的意愿，同级才轮到余额；余额未知按 0 参与比较（不臆造额度）。
-        AccountStrategy.SMART -> candidates.sortedWith(
+        AccountStrategy.SMART -> available.sortedWith(
             compareByDescending<AccountCandidate> { it.priority }
                 .thenByDescending { effectiveCredits(it) }
                 .thenBy { it.uid },
         )
 
-        AccountStrategy.ORDER -> candidates.sortedWith(
+        AccountStrategy.ORDER -> available.sortedWith(
             compareByDescending<AccountCandidate> { it.priority }.thenBy { it.uid },
         )
 
         AccountStrategy.ROTATE -> {
-            val ring = candidates.sortedBy { it.uid }
-            val start = Math.floorMod(rotationCursor, ring.size.toLong()).toInt()
-            ring.drop(start) + ring.take(start)
+            val ring = available.sortedBy { it.uid }
+            if (ring.isEmpty()) emptyList() else {
+                val start = Math.floorMod(rotationCursor, ring.size.toLong()).toInt()
+                ring.drop(start) + ring.take(start)
+            }
         }
 
-        AccountStrategy.USAGE -> candidates.sortedWith(
+        AccountStrategy.USAGE -> available.sortedWith(
             compareByDescending<AccountCandidate> { effectiveCredits(it) }
                 .thenByDescending { it.priority }
                 .thenBy { it.uid },
         )
 
-        AccountStrategy.PACE -> candidates.sortedWith(
+        AccountStrategy.PACE -> available.sortedWith(
             compareByDescending<AccountCandidate> { paceTier(it, nowMillis) }
                 .thenByDescending { paceScore(it, nowMillis) }
                 .thenByDescending { effectiveCredits(it) }
                 .thenBy { it.uid },
         )
     }
-    return ordered.map { it.uid }
+    return (ordered + exhausted.sortedBy { it.uid }).map { it.uid }
 }
 
 private fun effectiveCredits(candidate: AccountCandidate): Long =

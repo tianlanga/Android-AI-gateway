@@ -65,6 +65,8 @@ import dev.aigw.core.provider.CreditUnit
 fun accountStatusText(account: AccountStatus): String = when {
     account.disabled -> "凭证失效，需重新登录"
     !account.enabled -> "已停用"
+    // 额度不足的账号仍可用（凭证有效），只是被自动排到最后；开关不动，仅提示
+    account.quotaExhausted -> "额度不足，已自动靠后"
     else -> "可用"
 }
 
