@@ -334,7 +334,7 @@ private fun RetryEditDialog(
         title = { Text("修改重试参数") },
         text = {
             DialogContentColumn {
-                NumberField("最大尝试次数（1-10）", attempts, 2) { attempts = it }
+                NumberField("最大尝试次数（1-100）", attempts, 3) { attempts = it }
                 NumberField("初始退避（毫秒）", initial, 5) { initial = it }
                 NumberField("退避上限（毫秒）", maxBackoff, 6) { maxBackoff = it }
                 NumberField("退避倍率（1.0-5.0）", multiplier, 4, allowDecimal = true) { multiplier = it }
@@ -343,7 +343,7 @@ private fun RetryEditDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                val attemptsN = (attempts.toIntOrNull() ?: current.maxAttempts).coerceIn(1, 10)
+                val attemptsN = (attempts.toIntOrNull() ?: current.maxAttempts).coerceIn(1, 100)
                 val initialN = (initial.toLongOrNull() ?: current.initialBackoffMs).coerceIn(0L, 10_000L)
                 val maxBackoffN = (maxBackoff.toLongOrNull() ?: current.maxBackoffMs).coerceIn(0L, 60_000L)
                 val multiplierN = (multiplier.toDoubleOrNull() ?: current.backoffMultiplier).coerceIn(1.0, 5.0)

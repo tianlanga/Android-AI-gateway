@@ -75,7 +75,7 @@ data class RetryConfig(
         fun fromJson(obj: JsonObject?): RetryConfig {
             if (obj == null) return RetryConfig()
             return RetryConfig(
-                maxAttempts = obj.get("maxAttempts")?.asInt?.coerceIn(1, 10) ?: 3,
+                maxAttempts = obj.get("maxAttempts")?.asInt?.coerceIn(1, 100) ?: 3,
                 initialBackoffMs = obj.get("initialBackoffMs")?.asLong?.coerceIn(0L, 10_000L) ?: 300L,
                 maxBackoffMs = obj.get("maxBackoffMs")?.asLong?.coerceIn(0L, 60_000L) ?: 2000L,
                 backoffMultiplier = obj.get("backoffMultiplier")?.asDouble?.coerceIn(1.0, 5.0) ?: 2.0,
