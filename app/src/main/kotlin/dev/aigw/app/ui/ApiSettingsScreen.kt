@@ -181,9 +181,9 @@ fun ApiSettingsScreen(state: AppUiState, viewModel: AppViewModel, onBack: () -> 
                 )
                 OutlinedTextField(
                     value = maxRotate,
-                    onValueChange = { maxRotate = it.filter(Char::isDigit).take(2) },
+                    onValueChange = { maxRotate = it.filter(Char::isDigit).take(3) },
                     label = { Text("最多换号次数") },
-                    supportingText = { Text("单次请求最多换几个账号，1~10") },
+                    supportingText = { Text("单次请求最多换几个账号，1~100") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.weight(1f),
@@ -199,7 +199,7 @@ fun ApiSettingsScreen(state: AppUiState, viewModel: AppViewModel, onBack: () -> 
                 when {
                     parsed == null || parsed !in 1024..65535 -> viewModel.notice("端口需要在 1024~65535 之间")
                     parsedSkew == null -> viewModel.notice("预刷新窗口需要填数字（0~3600 秒）")
-                    parsedRotate == null || parsedRotate !in 1..10 -> viewModel.notice("换号次数需要在 1~10 之间")
+                    parsedRotate == null || parsedRotate !in 1..100 -> viewModel.notice("换号次数需要在 1~100 之间")
                     else -> {
                         viewModel.updateSettings(
                             settings.copy(
