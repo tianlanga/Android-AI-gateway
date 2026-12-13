@@ -76,7 +76,13 @@ fun BatchOutcomeDialog(outcome: BatchOutcome, onDismiss: () -> Unit) {
         title = { Text("${outcome.title}结果") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (outcome.healthSummary != null) {
+                    Text(
+                        text = outcome.healthSummary,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                } else Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Text(
                         text = "成功 ${outcome.succeeded} 个",
                         style = MaterialTheme.typography.titleSmall,

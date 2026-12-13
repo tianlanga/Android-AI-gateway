@@ -1,6 +1,8 @@
 package dev.aigw.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import android.app.Activity
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -208,8 +210,12 @@ fun ProviderDetailScreen(
             }
         },
     ) {
+        BatchOutcomeHost(state.batchOutcome?.takeIf { it.healthProviderId == providerId }) {
+            viewModel.dismissBatchOutcome()
+        }
         if (accounts.isNotEmpty()) {
             var confirmCheck by remember(providerId) { mutableStateOf(false) }
+            var onlyPassed by remember(providerId) { mutableStateOf(true) }
             val suggested = defaultModel.ifBlank { providerModels.firstOrNull()?.model?.id.orEmpty() }
             var checkModel by remember(providerId) { mutableStateOf("") }
             SectionCard {
@@ -228,9 +234,24 @@ fun ProviderDetailScreen(
                     onDismissRequest = { confirmCheck = false },
                     title = { Text("确认测活并调整开关？") },
                     text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("将检查本供应商的全部账号，包括手动停用的账号。可用时开启，明确失效或余额不足时关闭。网络异常、模型不支持或限流时保留开关。")
-                            Text("查询不到余额时，每个账号会发送一次简短测试，可能消耗额度。")
+                        Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text("检查本供应商的全部账号，含已停用的账号。通过后开启，明确失败则停用。余额未知时会调用测试模型，可能消耗额度。")
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("仅启用本次通过的账号", modifier = Modifier.weight(1f))
+                                Switch(checked = onlyPassed, onCheckedChange = { onlyPassed = it })
+                            }
+                            Text(
+                                text = if (onlyPassed) {
+                                    "限流、网络异常或模型不支持时也会停用。若全部未通过，将停用全部账号，可重新测活恢复。"
+                                } else {
+                                    "限流、网络异常或模型不支持时，标记为未判定，保留原开关。"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (onlyPassed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             OutlinedTextField(
                                 value = checkModel,
                                 onValueChange = { checkModel = it },
@@ -243,7 +264,7 @@ fun ProviderDetailScreen(
                     confirmButton = {
                         androidx.compose.material3.TextButton(onClick = {
                             confirmCheck = false
-                            viewModel.checkProviderHealth(providerId, checkModel.trim())
+                            viewModel.checkProviderHealth(providerId, checkModel.trim(), onlyPassed)
                         }) { Text("开始测活") }
                     },
                     dismissButton = {

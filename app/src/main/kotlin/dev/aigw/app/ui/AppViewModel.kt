@@ -262,6 +262,8 @@ data class BatchOutcome(
     val succeeded: Int,
     val failed: Int,
     val items: List<BatchItem>,
+    val healthProviderId: String? = null,
+    val healthSummary: String? = null,
 )
 
 /**
@@ -1664,9 +1666,29 @@ class AppViewModel(
     fun importAccountsJson(json: String, selection: Set<String>, overwrite: Boolean) =
         engine.importAccounts(json, overwrite, selection)
 
-    fun checkProviderHealth(providerId: String, model: String) {
+    fun checkProviderHealth(providerId: String, model: String, onlyPassed: Boolean) {
         if (_state.value.batchProgress != null) return
-        runBatch("账号测活") { onProgress -> engine.checkProviderHealth(providerId, model, onProgress) }
+        viewModelScope.launch {
+            _state.value = _state.value.copy(batchProgress = BatchProgressUi(0, 0, ""), batchOutcome = null)
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val results = engine.checkProviderHealth(providerId, model, onlyPassed, ::onBatchProgress)
+                    // 用同一份收尾快照更新页面与实开数，不从“成功”倒推开关状态。
+                    val accounts = engine.accounts()
+                    accounts to healthOutcome(providerId, results, accounts)
+                }
+            }
+            outcome.fold(
+                { (accounts, report) ->
+                    _state.value = _state.value.copy(
+                        accounts = accounts, batchProgress = null, batchOutcome = report,
+                        notice = report.healthSummary.orEmpty().substringAfterLast('\n'),
+                    )
+                },
+                { _ -> _state.value = _state.value.copy(batchProgress = null, notice = "未能完成测活，请核对账号状态") },
+            )
+            refresh()
+        }
     }
 
     /**

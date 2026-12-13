@@ -7,15 +7,27 @@ import dev.aigw.core.provider.OpenAiSseAggregator
 import dev.aigw.core.provider.Provider
 import dev.aigw.core.provider.ProviderAccount
 
-internal enum class AccountCheck(val enabled: Boolean?, val message: String) {
-    READY(true, "可用，已开启"),
-    EMPTY(false, "额度不足，已关闭"),
-    INVALID(false, "账号不可用，已关闭"),
-    LOGIN_REQUIRED(false, "需重新登录，已关闭"),
-    UNKNOWN(null, "网络或服务异常，开关未变"),
-    MODEL(null, "模型不可用或不支持，开关未变"),
-    BUSY(null, "限流或正在使用，开关未变"),
+/** 测活结论与是否调整开关分开记录。未判定不等于凭证失效。 */
+enum class AccountCheck(val enabled: Boolean?, val message: String) {
+    READY(true, "可用"),
+    EMPTY(false, "额度不足"),
+    INVALID(false, "账号不可用"),
+    LOGIN_REQUIRED(false, "需重新登录"),
+    UNKNOWN(null, "网络、服务异常或空响应"),
+    MODEL(null, "模型不可用或不支持"),
+    BUSY(null, "限流或正在使用"),
+    REMOVED(null, "账号已移除"),
+    ;
+
+    fun switchTarget(onlyPassed: Boolean): Boolean? = when {
+        this == REMOVED -> null
+        enabled != null -> enabled
+        onlyPassed -> false
+        else -> null
+    }
 }
+
+data class HealthResult(val uid: String, val nickname: String, val check: AccountCheck)
 
 /** 不把模型不支持、网络中断、共享上游限流当作账号失效。 */
 internal fun GatewayEngine.checkModelHealth(provider: Provider, account: ProviderAccount, model: String): AccountCheck {

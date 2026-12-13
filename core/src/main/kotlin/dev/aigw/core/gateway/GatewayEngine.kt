@@ -1359,8 +1359,9 @@ class GatewayEngine(
     fun checkProviderHealth(
         providerId: String,
         model: String,
+        onlyPassed: Boolean = true,
         onProgress: ((BatchProgress) -> Unit)? = null,
-    ): List<BatchActionResult> {
+    ): List<HealthResult> {
         val provider = registry.require(providerId)
         val targets = accounts(providerId).map { BatchTarget(providerId, it.uid) }
         require(targets.isNotEmpty()) { "没有账号" }
@@ -1385,9 +1386,14 @@ class GatewayEngine(
                     }
                 }
             }.getOrDefault(AccountCheck.UNKNOWN)
-            val enabled = result.enabled
-            if (enabled != null && pool.account(providerId, uid) != null) {
-                pool.setEnabled(providerId, uid, enabled, result.message)
+            val enabled = result.switchTarget(onlyPassed)
+            val status = pool.status(providerId, uid)
+            if (status == null || original == null) {
+                return@runBounded HealthResult(uid, original?.nickname.orEmpty(), AccountCheck.REMOVED)
+            }
+            if (enabled != null) {
+                val reason = if (status.disabled) status.reason else "测活：${result.message}"
+                pool.setEnabled(providerId, uid, enabled, reason)
                 if (enabled) {
                     pool.clearCooldown(providerId, uid)
                     pool.clearQuotaExhausted(providerId, uid)
@@ -1396,7 +1402,7 @@ class GatewayEngine(
                     if (result == AccountCheck.EMPTY) pool.markQuotaExhausted(providerId, uid)
                 }
             }
-            BatchActionResult(providerId, uid, original?.nickname.orEmpty(), enabled == true, result.message)
+            HealthResult(uid, original.nickname, result)
         }
     }
 

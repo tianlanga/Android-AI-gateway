@@ -67,7 +67,7 @@ class AccountHealthTest {
         ids.forEach { engine.pool.upsert(ProviderAccount(provider.id, it, it, "{}")) }
         engine.pool.disable(provider.id, "login", "login required")
         listOf("ok", "rich", "offline").forEach { engine.setAccountEnabled(provider.id, it, false) }
-        val results = engine.checkProviderHealth(provider.id, "model")
+        val results = engine.checkProviderHealth(provider.id, "model", onlyPassed = false)
         assertEquals(ids.size, results.size)
         assertEquals(listOf("bad", "empty", "limit", "offline", "ok"), used.sorted())
         val reopened = GatewayEngine(store)
@@ -76,6 +76,44 @@ class AccountHealthTest {
         assertTrue(states.getValue("login").disabled)
         assertTrue(states.getValue("empty").quotaExhausted)
         assertFalse(states.getValue("ok").creditsKnown)
+    }
+
+    @Test
+    fun `35 unknown balances preserve 15 switches in legacy mode but only 2 in strict mode`() {
+        val store = InMemoryKeyValueStore()
+        val engine = GatewayEngine(store)
+        var recovered = false
+        val fixture = object : Provider by provider {
+            override fun openChat(account: ProviderAccount, openAiBody: String): ChatCall {
+                val index = account.uid.toInt()
+                return when {
+                    index < 2 || recovered -> provider.openChat(account, openAiBody)
+                    index < 15 -> FailedChatCall(429, "slow down")
+                    else -> FailedChatCall(402, "quota")
+                }
+            }
+        }
+        engine.registry.register(fixture)
+        repeat(35) { engine.pool.upsert(ProviderAccount(fixture.id, "$it", "账号", "{}")) }
+        engine.pool.upsert(ProviderAccount("other", "2", "另一个供应商", "{}"))
+        val legacy = engine.checkProviderHealth(fixture.id, "m", onlyPassed = false)
+        assertEquals(2, legacy.count { it.check == AccountCheck.READY })
+        assertEquals(15, engine.accounts(fixture.id).count { it.enabled })
+        val strict = engine.checkProviderHealth(fixture.id, "m")
+        assertEquals(35, strict.map { it.uid }.distinct().size)
+        assertEquals(2, strict.count { it.check == AccountCheck.READY })
+        assertEquals(20, strict.count { it.check.enabled == false })
+        assertEquals(13, strict.count { it.check.enabled == null })
+        val reopened = GatewayEngine(store)
+        val states = reopened.accounts(fixture.id)
+        assertEquals(33, states.count { !it.enabled })
+        assertEquals(setOf("0", "1"), states.filter { it.enabled }.map { it.uid }.toSet())
+        assertTrue(states.none { it.disabled })
+        assertTrue(reopened.accounts("other").single().enabled)
+        recovered = true
+        reopened.registry.register(fixture)
+        reopened.checkProviderHealth(fixture.id, "m")
+        assertEquals(35, reopened.accounts(fixture.id).count { it.enabled })
     }
 
     @Test
