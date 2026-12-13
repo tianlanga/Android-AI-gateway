@@ -13,6 +13,8 @@ import dev.aigw.core.provider.ImageGenerationRequest
 import dev.aigw.core.provider.ImageGenerationResult
 import dev.aigw.core.provider.MediaCall
 import dev.aigw.core.provider.OpenAiSseAggregator
+import dev.aigw.core.protocol.ResponsesInput
+import dev.aigw.core.protocol.ResponsesOutput
 import dev.aigw.core.protocol.AnthropicProtocol
 import dev.aigw.core.provider.Provider
 import dev.aigw.core.provider.SSE_DONE
@@ -69,6 +71,13 @@ class GatewayHttpServer(
             when {
                 session.method == NanoHTTPD.Method.OPTIONS -> run { drainBody(session); preflight(session) }
                 session.method == NanoHTTPD.Method.POST && uri == "/v1/chat/completions" -> chatCompletions(session)
+                session.method == NanoHTTPD.Method.POST && uri in setOf("/v1/responses", "/responses", "/v1/v1/responses") ->
+                    chatCompletions(session, inboundResponses = true)
+                // 部分 Agent 先尝试 WebSocket；明确提示改用 HTTP SSE，而不是报未知路径。
+                session.method == NanoHTTPD.Method.GET && uri == "/v1/responses" ->
+                    errorResponse(405, "method_not_allowed", "请用 HTTP POST /v1/responses，流式请设置 stream=true").apply {
+                        addHeader("Allow", "POST, OPTIONS")
+                    }
                 // Anthropic Messages 协议入口：Claude Code 这类客户端只讲这个协议，
                 // 进来先翻成 OpenAI 请求，出去再把响应翻回 Anthropic 形状。
                 // 走 chatCompletions 主流水线：脱敏/路由组/客户端密钥/会话亲和/实时通知一并生效。
@@ -188,7 +197,7 @@ class GatewayHttpServer(
         if (groupId != null) return RoutingGroupSettings.PREFIX + groupId
         val route = engine.resolveRoute(requested) ?: return requested
         // 客户端写的裸名 → 归一化成 provider/model，否则白名单里的 provider/* 无法命中
-        return if (requested.contains('/')) requested else "${route.providerId}/${route.model}"
+        return if (requested.contains('/')) requested else "${engine.publicPrefix(route.providerId)}/${route.model}"
     }
 
     private fun models(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
@@ -371,38 +380,7 @@ class GatewayHttpServer(
         return root.toString()
     }
 
-    private fun chatCompletions(session: NanoHTTPD.IHTTPSession, inboundAnthropic: Boolean = false): NanoHTTPD.Response {
-        val auth = checkAuth(session)
-        if (!auth.ok) return unauthorized(session)
-        val clientKey = auth.clientKey
-
-        val (rawBody, readResult) = readBody(session)
-        if (readResult == BodyReadResult.OVER_LIMIT) {
-            return errorResponse(413, "payload_too_large", "请求体超过网关 ${MAX_BODY_BYTES / (1024 * 1024)}MB 上限")
-        }
-        if (rawBody.isEmpty()) {
-            logInvalidBody(session, rawBody, "请求体为空")
-            return errorResponse(400, "invalid_request", "请求体为空")
-        }
-        val body = if (inboundAnthropic) {
-            dev.aigw.core.protocol.AnthropicMessages.toOpenAiRequest(rawBody)
-                ?: return errorResponse(400, "invalid_request", "请求体不是合法的 Anthropic Messages 请求")
-        } else {
-            rawBody
-        }
-        val peek = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull()
-        if (peek == null) {
-            if (readResult == BodyReadResult.INCOMPLETE) {
-                return errorResponse(400, "invalid_request", "连接中断，请求体未接收完整（已收 ${body.length} 字节）")
-            }
-            logInvalidBody(session, body, "JSON 解析失败")
-            return errorResponse(400, "invalid_request", "请求体不是合法 JSON")
-        }
-
-        val settings = engine.settings()
-        val streaming = peek.get("stream")?.asBoolean ?: false
-        val requestedModel = peek.get("model")?.asString.orEmpty()
-
+    private fun checkModelAccess(clientKey: ClientKey?, requestedModel: String): NanoHTTPD.Response? {
         // 密钥限额：在打上游之前就拒绝，且错误体带重置时间与 Retry-After，
         // 让客户端知道什么时候能恢复，而不是盲目重试
         if (clientKey != null) {
@@ -420,7 +398,10 @@ class GatewayHttpServer(
                 )
             }
         }
+        return null
+    }
 
+    private fun rewriteChat(body: String, peek: JsonObject, requestedModel: String, clientKey: ClientKey?): Pair<String, String> {
         // 请求改写（别名 / system 追加 / 思考标签清理）：在路由解析**之前**做，
         // 否则别名改了模型名也改不了已经算出的路由
         val rewritten = if (engine.middleware().isEmpty) {
@@ -440,6 +421,53 @@ class GatewayHttpServer(
         val effectiveModel = runCatching {
             JsonParser.parseString(rewritten).asJsonObject.get("model")?.asString
         }.getOrNull()?.takeIf { it.isNotBlank() } ?: requestedModel
+        return rewritten to effectiveModel
+    }
+
+    private fun chatCompletions(
+        session: NanoHTTPD.IHTTPSession,
+        inboundAnthropic: Boolean = false,
+        inboundResponses: Boolean = false,
+    ): NanoHTTPD.Response {
+        val auth = checkAuth(session)
+        if (!auth.ok) return unauthorized(session)
+        val clientKey = auth.clientKey
+
+        val (rawBody, readResult) = readBody(session)
+        if (readResult == BodyReadResult.OVER_LIMIT) {
+            return errorResponse(413, "payload_too_large", "请求体超过网关 ${MAX_BODY_BYTES / (1024 * 1024)}MB 上限")
+        }
+        if (rawBody.isEmpty()) {
+            logInvalidBody(session, rawBody, "请求体为空")
+            return errorResponse(400, "invalid_request", "请求体为空")
+        }
+        val body = if (inboundResponses) {
+            runCatching { ResponsesInput.convert(rawBody) }.getOrElse {
+                val reason = if (it is IllegalArgumentException || it is IllegalStateException) it.message else null
+                return errorResponse(400, "invalid_request", reason ?: "无效的 Responses 请求")
+            }
+        } else if (inboundAnthropic) {
+            dev.aigw.core.protocol.AnthropicMessages.toOpenAiRequest(rawBody)
+                ?: return errorResponse(400, "invalid_request", "请求体不是合法的 Anthropic Messages 请求")
+        } else {
+            rawBody
+        }
+        val peek = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull()
+        if (peek == null) {
+            if (readResult == BodyReadResult.INCOMPLETE) {
+                return errorResponse(400, "invalid_request", "连接中断，请求体未接收完整（已收 ${body.length} 字节）")
+            }
+            logInvalidBody(session, body, "JSON 解析失败")
+            return errorResponse(400, "invalid_request", "请求体不是合法 JSON")
+        }
+
+        val settings = engine.settings()
+        val streaming = peek.get("stream")?.asBoolean ?: false
+        val requestedModel = peek.get("model")?.asString.orEmpty()
+
+        checkModelAccess(clientKey, requestedModel)?.let { return it }
+
+        val (rewritten, effectiveModel) = rewriteChat(body, peek, requestedModel, clientKey)
 
         val primaryRoute = engine.resolveRoute(effectiveModel, rewritten)
             ?: return errorResponse(400, "invalid_request", "缺少 model 参数")
@@ -822,6 +850,9 @@ class GatewayHttpServer(
                         return errorResponse(mappedAbort.status, mappedAbort.code, error.message, error.retryAfterSeconds)
                     }
 
+                    if (error.kind == ErrorKind.QUOTA) {
+                        engine.pool.markQuotaExhausted(currentRoute.providerId, account.uid)
+                    }
                     if (error.kind == ErrorKind.SESSION_DEAD || decision == dev.aigw.core.failover.FailoverDecision.SWITCH_NEXT_PROVIDER) {
                         if (error.kind == ErrorKind.SESSION_DEAD) {
                             engine.pool.disable(currentRoute.providerId, account.uid, error.message)
@@ -856,10 +887,6 @@ class GatewayHttpServer(
                     providerLastError = error.message
                     lastHttpStatus = call.status
                     failureKinds.add(error.kind)
-                    // 额度不足：把该账号标成「额度耗尽」排到最后，下个请求不再优先撞它
-                    if (error.kind == ErrorKind.QUOTA) {
-                        engine.pool.markQuotaExhausted(currentRoute.providerId, account.uid, error.message)
-                    }
                     finishActiveRequest()
                     gateHandle.release()
                     continue
@@ -901,12 +928,17 @@ class GatewayHttpServer(
                     affinityReused = engine.sessionAffinity.lookup(sessionKey)?.uid == account.uid,
                 )
 
+                val responseEvents = if (streaming && inboundResponses) ResponsesOutput(transparentModel) else null
                 if (streaming && aggregated != null) {
                     val sse = OpenAiSseAggregator.completionAsSse(aggregated).byteInputStream(Charsets.UTF_8)
                     // 非流式包 SSE：上游响应已读入内存，许可与在途打点在这里一起收尾
                     finishActiveRequest()
                     gateHandle.release()
-                    return streamResponse(sse, call, currentRoute.providerId, transparentModel, account.uid, account.nickname, startedAt, body, call.status, meta = callMeta)
+                    return streamResponse(
+                        sse, call, currentRoute.providerId, transparentModel, account.uid, account.nickname,
+                        startedAt, body, call.status, meta = callMeta, privacySession = privacySession,
+                        responseEvents = responseEvents,
+                    )
                 }
 
                 if (streaming) {
@@ -938,6 +970,7 @@ class GatewayHttpServer(
                             engine.activeRequests.finish(activeId)
                         },
                         privacySession = privacySession,
+                        responseEvents = responseEvents,
                         sseTranslator = if (inboundAnthropic) {
                             dev.aigw.core.protocol.AnthropicMessages.SseTranslator(transparentModel)
                         } else {
@@ -953,7 +986,7 @@ class GatewayHttpServer(
                     }
                     finishActiveRequest()
                     gateHandle.release()
-                    return aggregatedResponse(aggregated, currentRoute.providerId, transparentModel, account.uid, account.nickname, startedAt, body, call.status, meta = callMeta, privacySession = privacySession, anthropicInbound = inboundAnthropic)
+                    return aggregatedResponse(aggregated, currentRoute.providerId, transparentModel, account.uid, account.nickname, startedAt, body, call.status, meta = callMeta, privacySession = privacySession, anthropicInbound = inboundAnthropic, responsesInbound = inboundResponses)
                 }
 
                 call.close()
@@ -1456,6 +1489,7 @@ class GatewayHttpServer(
         onFinished: () -> Unit = {},
         privacySession: dev.aigw.core.security.PrivacyRedactor.Session = dev.aigw.core.security.PrivacyRedactor.Session.EMPTY,
         sseTranslator: dev.aigw.core.protocol.AnthropicMessages.SseTranslator? = null,
+        responseEvents: ResponsesOutput? = null,
     ): NanoHTTPD.Response {
         val id = newCompletionId()
         // 转发结果快照：由 produce 在结束时写入。header 写出失败时 produce 不执行，
@@ -1526,7 +1560,9 @@ class GatewayHttpServer(
                         }
                         rawLines.append(line + "\n")
                         val outgoing = privacyRestorers?.let { restoreStreamLine(line, privacySession, it) } ?: line
-                        if (sseTranslator != null) {
+                        if (responseEvents != null) {
+                            batch.append(responseEvents.translate(outgoing))
+                        } else if (sseTranslator != null) {
                             // Anthropic 入口：把 OpenAI 增量翻成有结构的 Anthropic 事件序列
                             batch.append(sseTranslator.translate(outgoing))
                         } else {
@@ -1560,8 +1596,8 @@ class GatewayHttpServer(
                 status = CallStatus.ABORTED
                 failure = e.message ?: "连接中断"
                 runCatching {
-                    writer.write("data: " + OpenAiApi.errorBody("upstream_interrupted", failure) + "\n\n")
-                    writer.write(SSE_DONE)
+                    if (responseEvents == null) writer.write("data: " + OpenAiApi.errorBody("upstream_interrupted", failure) + "\n\n")
+                    if (responseEvents == null) writer.write(SSE_DONE)
                 }
             } catch (e: Exception) {
                 // 网关自己处理流出错：不能混进「客户端断开」里，否则线上完全看不到根因
@@ -1577,7 +1613,8 @@ class GatewayHttpServer(
                         if (tail.isNotEmpty()) {
                             val tailLine = "data: " + streamTailFrame(key, tail)
                             runCatching {
-                                if (sseTranslator != null) writer.write(sseTranslator.translate(tailLine))
+                                if (responseEvents != null) writer.write(responseEvents.translate(tailLine))
+                                else if (sseTranslator != null) writer.write(sseTranslator.translate(tailLine))
                                 else writer.write(tailLine + "\n\n")
                             }
                         }
@@ -1593,8 +1630,8 @@ class GatewayHttpServer(
                     failure = "上游流式响应没有任何数据"
                     engine.logError("$providerId 的流式响应没有任何 data 行，已向客户端报错")
                     runCatching {
-                        writer.write("data: " + OpenAiApi.errorBody("upstream_empty", failure) + "\n\n")
-                        writer.write(SSE_DONE)
+                        if (responseEvents == null) writer.write("data: " + OpenAiApi.errorBody("upstream_empty", failure) + "\n\n")
+                        if (responseEvents == null) writer.write(SSE_DONE)
                     }
                 } else if (status == CallStatus.SUCCESS && sawData && !sawPayload) {
                     // 有 data 行但全是元数据（role/finish/usage），零实际内容：同样不能算成功
@@ -1602,20 +1639,25 @@ class GatewayHttpServer(
                     failure = "上游流式响应没有任何内容"
                     engine.logError("$providerId 的流式响应零内容，已向客户端报错")
                     runCatching {
-                        writer.write("data: " + OpenAiApi.errorBody("upstream_empty", failure) + "\n\n")
-                        writer.write(SSE_DONE)
+                        if (responseEvents == null) writer.write("data: " + OpenAiApi.errorBody("upstream_empty", failure) + "\n\n")
+                        if (responseEvents == null) writer.write(SSE_DONE)
                     }
                 } else if (gatewayError) {
                     // 网关转发异常：补错误帧 + [DONE]，让客户端看到可解析的结束信号而不是截断流
                     runCatching {
-                        writer.write("data: " + OpenAiApi.errorBody("internal_error", failure) + "\n\n")
-                        writer.write(SSE_DONE)
+                        if (responseEvents == null) writer.write("data: " + OpenAiApi.errorBody("internal_error", failure) + "\n\n")
+                        if (responseEvents == null) writer.write(SSE_DONE)
                     }
                 } else if (status == CallStatus.SUCCESS && !sawDone) {
                     // 上游正常结束（EOF）但没发 [DONE]：原样透传类供应商常见。
                     // 走到这里说明 sawData/sawPayload 均已满足（前两个分支已排除），
                     // 补一个结束标记，避免客户端把截断流误判为网络异常。本链保证最多补一次。
-                    runCatching { writer.write(SSE_DONE) }
+                    runCatching { if (responseEvents == null) writer.write(SSE_DONE) }
+                }
+                if (responseEvents != null) {
+                    runCatching {
+                        writer.write(responseEvents.finish(if (status == CallStatus.SUCCESS) null else "上游响应中断"))
+                    }
                 }
                 call.close()
                 runCatching { onFinished() }
@@ -1710,6 +1752,7 @@ class GatewayHttpServer(
         meta: CallMeta = CallMeta(),
         privacySession: dev.aigw.core.security.PrivacyRedactor.Session = dev.aigw.core.security.PrivacyRedactor.Session.EMPTY,
         anthropicInbound: Boolean = false,
+        responsesInbound: Boolean = false,
     ): NanoHTTPD.Response {
         val payload = runCatching { JsonParser.parseString(aggregated).asJsonObject }.getOrNull()
         // 对调用方透明：将响应中的 model 归一化为客户端请求的逻辑模型
@@ -1719,7 +1762,9 @@ class GatewayHttpServer(
         // 把上游看到的占位符换回原文（对客户端透明：它没脱敏，也不该看到占位符）
         val restored = privacySession.restore(payload?.toString() ?: aggregated)
         // Anthropic 入口：把 OpenAI 响应翻回 Anthropic 的 message 形状（要在还原之后做）
-        val normalized = if (anthropicInbound) {
+        val normalized = if (responsesInbound) {
+            ResponsesOutput(model).completion(restored)
+        } else if (anthropicInbound) {
             dev.aigw.core.protocol.AnthropicMessages.toAnthropicResponse(restored, model)
         } else {
             restored
@@ -1727,7 +1772,7 @@ class GatewayHttpServer(
         val usage = payload?.objOrNull("usage")
         val content = payload?.arrayOrNull("choices")?.firstOrNull()
             ?.takeIf { it.isJsonObject }?.asJsonObject
-            ?.objOrNull("message")?.get("content")?.asString.orEmpty()
+            ?.objOrNull("message")?.stringOrNull("content").orEmpty()
         recordCall(
             newCompletionId(), providerId, model, uid, nickname, false,
             CallStatus.SUCCESS, httpStatus, usage, pointsConsumedOf(payload ?: JsonObject(), usage), "", content, requestBody, startedAt, normalized,

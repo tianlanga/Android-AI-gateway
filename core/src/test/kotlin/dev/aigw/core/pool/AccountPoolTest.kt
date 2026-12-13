@@ -1,6 +1,7 @@
 package dev.aigw.core.pool
 
 import dev.aigw.core.InMemoryKeyValueStore
+import dev.aigw.core.failover.AccountStrategy
 import dev.aigw.core.provider.ProviderAccount
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -41,16 +42,17 @@ class AccountPoolTest {
     // ---------------------------------------------------------------- 账号优先级
 
     @Test
-    fun `优先级高的账号先用，同级仍按余额`() {
+    fun `智能优先余额且同额再比较优先级`() {
         val pool = newPool()
         pool.upsert(account("a"))
         pool.upsert(account("b"))
         pool.updateCredits(TRAE, "a", 10)
         pool.updateCredits(TRAE, "b", 900)
-        // 余额低但优先级高：用户手动排序的意图要盖过余额
         pool.setPriority(TRAE, "a", 5)
+        assertEquals("b", pool.pick(TRAE)?.uid)
+        pool.updateCredits(TRAE, "a", 900)
         assertEquals("a", pool.pick(TRAE)?.uid)
-        // 同级时回到余额优先
+        pool.updateCredits(TRAE, "a", 10)
         pool.setPriority(TRAE, "b", 5)
         assertEquals("b", pool.pick(TRAE)?.uid)
     }
@@ -108,7 +110,7 @@ class AccountPoolTest {
     }
 
     @Test
-    fun `优先级高的账号先被选中，即使余额更低`() {
+    fun `显式 ORDER 仍按手动顺序`() {
         val pool = newPool()
         pool.upsert(account("a"))
         pool.upsert(account("b"))
@@ -118,7 +120,8 @@ class AccountPoolTest {
         assertEquals("a", pool.pick(TRAE)?.uid)
         // 把 b 提上来（同级时抬一档），b 应当先用，哪怕余额少得多
         assertTrue(pool.movePriority(TRAE, "b", up = true))
-        assertEquals("b", pool.pick(TRAE)?.uid)
+        assertEquals("b", pool.pickByStrategy(TRAE, AccountStrategy.ORDER)?.uid)
+        assertEquals("a", pool.pick(TRAE)?.uid)
     }
 
     @Test
@@ -142,7 +145,7 @@ class AccountPoolTest {
         assertTrue(pool.movePriority(TRAE, "b", up = true))
 
         val reopened = newPool(store)
-        assertEquals("b", reopened.pick(TRAE)?.uid, "重建后优先级应仍然生效")
+        assertEquals("b", reopened.pickByStrategy(TRAE, AccountStrategy.ORDER)?.uid, "重建后优先级应仍然生效")
         assertTrue((reopened.status(TRAE, "b")?.priority ?: 0) > 0, "优先级要能被界面读到")
     }
 

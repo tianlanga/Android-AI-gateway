@@ -2,7 +2,7 @@ package dev.aigw.core.failover
 
 /** 账号选择策略。 */
 enum class AccountStrategy {
-    /** 默认：priority 优先，同级按余额。 */
+    /** 默认：余额优先，同额再比较 priority。 */
     SMART,
 
     /** 严格按 priority，再按 uid 字典序，稳定不随机。 */
@@ -30,7 +30,7 @@ data class AccountCandidate(
      * 额度已耗尽/不足以再发起请求（上游报过额度不足）。
      *
      * 这类账号不是「不可用」——凭证仍有效，额度也可能稍后恢复——但一定排在还有额度的账号之后：
-     * 先撞它只会白挨一次失败。除 ROTATE 外所有策略都把 [exhausted] 的排到最后。
+     * 先撞它只会白挨一次失败。所有策略都把 [exhausted] 的排到最后。
      */
     val exhausted: Boolean = false,
 )
@@ -54,10 +54,11 @@ fun orderAccounts(
     // 否则每轮都要白撞一次失败）。分组后再各按原策略排序，组内顺序保持不变。
     val (exhausted, available) = candidates.partition { it.exhausted }
     val ordered = when (strategy) {
-        // priority 是用户手动排的意愿，同级才轮到余额；余额未知按 0 参与比较（不臆造额度）。
+        // 有可用余额 > 余额未知 > 确定为零；相同余额保留手动优先级。
         AccountStrategy.SMART -> available.sortedWith(
-            compareByDescending<AccountCandidate> { it.priority }
-                .thenByDescending { effectiveCredits(it) }
+            compareByDescending<AccountCandidate> { effectiveCredits(it) }
+                .thenBy { it.creditsKnown }
+                .thenByDescending { it.priority }
                 .thenBy { it.uid },
         )
 

@@ -137,7 +137,7 @@ private fun AccountStrategyComponent(
     SectionLabel("账号选择策略")
     SectionCard(enterIndex = 4) {
         val options = listOf(
-            dev.aigw.core.failover.AccountStrategy.SMART to "优先级优先，同级比余额",
+            dev.aigw.core.failover.AccountStrategy.SMART to "优先余额多的账号，余额相同或未知时按优先级",
             dev.aigw.core.failover.AccountStrategy.ORDER to "严格按优先级顺序，不随机",
             dev.aigw.core.failover.AccountStrategy.ROTATE to "轮流使用，均摊负载",
             dev.aigw.core.failover.AccountStrategy.USAGE to "余额最多的先用",

@@ -153,7 +153,7 @@ data class ModelFailoverSettings(
      * 不影响禁用/启用语义，到期自动恢复。
      */
     val accountCooldownMs: Long = DEFAULT_ACCOUNT_COOLDOWN_MS,
-    /** 账号选择策略（默认 SMART = 优先级优先、同级比余额）。 */
+    /** 账号选择策略（默认 SMART = 余额优先、同额比优先级）。 */
     val accountStrategy: AccountStrategy = AccountStrategy.SMART,
     // 逻辑模型名 -> 候选供应商列表
     val routes: Map<String, List<FailoverCandidate>> = emptyMap(),

@@ -44,6 +44,7 @@ import dev.aigw.core.provider.custom.CustomProvider
 @Composable
 fun CustomProviderScreen(
     existing: CustomProviderConfig?,
+    providers: List<CustomProviderConfig>,
     existingKeys: List<String>,
     onSave: (CustomProviderConfig) -> Unit,
     onDelete: ((String) -> Unit)?,
@@ -51,12 +52,11 @@ fun CustomProviderScreen(
     onBack: () -> Unit,
 ) {
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
-    // 短名默认随名称派生；编辑时若仍等于旧名称派生值，改名也同步更新。
-    // 只有用户曾手动指定不同短名时才保护自定义值。
-    var key by remember { mutableStateOf(existing?.key.orEmpty()) }
-    var keyEdited by remember {
-        mutableStateOf(existing != null && existing.key != CustomProviderConfig.deriveKey(existing.name))
-    }
+    // 历史前缀只在名称未改动时保留，不能把预设或手填的前缀永久锁住。
+    var prefixOverride by remember { mutableStateOf<String?>(null) }
+    val derived = CustomProviderConfig.deriveKey(name)
+    val key = prefixOverride ?: existing?.prefixForName(name) ?: derived
+    val normalizedKey = CustomProviderConfig.normalizeKey(key)
     var baseUrl by remember { mutableStateOf(existing?.baseUrl.orEmpty()) }
     var protocol by remember { mutableStateOf(existing?.protocol ?: CustomProviderConfig.PROTOCOL_OPENAI) }
     var extras by remember { mutableStateOf(existing?.catalogExtra.orEmpty()) }
@@ -106,8 +106,7 @@ fun CustomProviderScreen(
                             onClick = {
                                 presetId = preset.id
                                 name = preset.name
-                                key = preset.id
-                                keyEdited = true
+                                prefixOverride = preset.id
                                 baseUrl = preset.baseUrl
                                 if (preset.models.isNotEmpty()) modelsText = preset.models.joinToString("\n")
                                 fetchError = ""
@@ -140,7 +139,7 @@ fun CustomProviderScreen(
                 value = name,
                 onValueChange = { value ->
                     name = value
-                    if (!keyEdited) key = CustomProviderConfig.deriveKey(value)
+                    prefixOverride = null
                 },
                 label = { Text("名称") },
                 placeholder = { Text("给自己看的名字") },
@@ -269,24 +268,27 @@ fun CustomProviderScreen(
             if (advanced) {
                 OutlinedTextField(
                     value = key,
-                    onValueChange = {
-                        key = it
-                        keyEdited = true
-                    },
+                    onValueChange = { prefixOverride = it },
                     label = { Text("模型前缀") },
                     singleLine = true,
-                    enabled = existing == null,
                     supportingText = {
                         Text(
-                            text = if (key.isEmpty()) {
-                                "自动由名称生成；模型对外 id 为 custom:<前缀>/<模型名>"
+                            text = if (normalizedKey.isEmpty()) {
+                                "修改名称时自动生成前缀，也可手动填写"
                             } else {
-                                "模型对外 id：custom:$key/<模型名>"
+                                val sample = parsedModels.firstOrNull() ?: "<模型名>"
+                                "模型对外 ID：custom:$normalizedKey/$sample\n修改名称时自动更新前缀"
                             },
                         )
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (derived.isNotEmpty() && derived != normalizedKey) {
+                    OutlineActionButton("按当前名称重新生成") { prefixOverride = derived }
+                }
+                if (existing != null && normalizedKey != existing.modelPrefix) {
+                    Text("保存后请在外部客户端刷新模型列表，重新选择新 ID。", style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
 
@@ -300,19 +302,21 @@ fun CustomProviderScreen(
             }
             Button(
                 onClick = {
-                    val normalizedKey = CustomProviderConfig.normalizeKey(key)
                     error = when {
                         name.isBlank() -> "请填写名称"
                         baseUrlValue.isEmpty() -> "请填写接口地址"
                         firstKey.isEmpty() -> "请填写 API Key"
                         parsedModels.isEmpty() -> "至少填一个模型 id，或点「获取模型」"
-                        normalizedKey.isEmpty() -> "名称里没有可用的英文字母，请在「高级」里填一个模型前缀"
+                        normalizedKey.isEmpty() -> "请在「高级」中填写含中文、字母或数字的模型前缀"
+                        CustomProviderConfig.prefixTaken(providers, existing?.key, normalizedKey) ->
+                            "前缀「$normalizedKey」已被占用，请修改名称或在「高级」中更换前缀"
                         else -> ""
                     }
                     if (error.isEmpty()) {
                         onSave(
                             CustomProviderConfig(
-                                key = normalizedKey,
+                                key = existing?.key ?: normalizedKey,
+                                modelPrefix = normalizedKey,
                                 name = name.trim(),
                                 baseUrl = baseUrlValue,
                                 apiKeys = apiKeysText.lines(),

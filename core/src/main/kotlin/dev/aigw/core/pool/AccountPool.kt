@@ -37,7 +37,7 @@ data class AccountStatus(
     val disabled: Boolean,
     /** 用户手动软开关。 */
     val enabled: Boolean,
-    /** 使用优先级：数值越大越先用；同级仍按余额。默认 0。 */
+    /** 使用优先级：智能策略下同余额优先用高值。默认 0。 */
     val priority: Int = 0,
     /**
      * 是否被手动移到了默认（uid 字典序）位置之上。
@@ -325,13 +325,15 @@ class AccountPool(
     ) {
         val found = lock.write {
             val entry = entries[keyOf(providerId, uid)] ?: return@write false
+            val increased = entry.creditsKnown && entry.creditUnit == unit && credits > entry.credits
             entry.credits = credits
             entry.creditsKnown = known
             entry.detail = detail
             entry.creditUnit = unit
             entry.resetAtMillis = resetAtMillis
-            // 刷新出正余额说明额度已恢复；0 或未知则保留耗尽标记，等下一次成功请求再解除
-            if (known && credits > 0) entry.quotaExhausted = false
+            // 余额仍是 300 时，不能抹掉上游的「本次至少需要 400」。
+            if (known && credits <= 0) entry.quotaExhausted = true
+            if (known && credits > 0 && increased) entry.quotaExhausted = false
             true
         }
         if (found) persistState(providerId, uid)
@@ -371,7 +373,7 @@ class AccountPool(
     // ---------------------------------------------------------------- 选号
 
     /**
-     * 取该 provider 可用账号中优先级最高者，同级取余额最高者；[exclude] 用于同一请求内的换号重试。
+     * 取该 provider 可用账号中余额最高者，同额取优先级最高者；[exclude] 用于同一请求内的换号重试。
      *
      * 这是 SMART 策略的快捷入口，与 [pickByStrategy] 的 SMART 分支同口径。
      */

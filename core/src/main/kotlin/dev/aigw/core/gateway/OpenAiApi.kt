@@ -29,7 +29,7 @@ internal object OpenAiApi {
                 addProperty("id", routed.fullId)
                 addProperty("object", "model")
                 addProperty("created", CREATED)
-                addProperty("owned_by", routed.providerId)
+                addProperty("owned_by", if (routed.providerId.startsWith("custom:")) routed.routePrefix else routed.providerId)
                 addProperty("display_name", routed.model.name.ifEmpty { routed.model.id })
                 if (routed.model.contextWindow > 0) addProperty("context_length", routed.model.contextWindow)
 

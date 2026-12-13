@@ -39,6 +39,7 @@ class CustomProvider(
 ) : Provider {
 
     override val id: String = config.providerId
+    val routePrefix: String = config.routePrefix
     override val displayName: String = config.name
     override val authKind: AuthKind = AuthKind.NONE
     override val capabilities: Set<ProviderCapability> = setOf(ProviderCapability.CREDIT_REFRESH)
@@ -202,8 +203,9 @@ class CustomProvider(
     override fun classify(status: Int, body: String): UpstreamError {
         val message = extractMessage(body).ifEmpty { "上游 HTTP $status" + bodySnippet(body) }
         val kind = when {
-            status == 401 || status == 403 -> ErrorKind.SESSION_DEAD
             status == 402 -> ErrorKind.QUOTA
+            status in 400..499 && listOf("insufficient_quota", "insufficient_balance", "insufficient balance", "余额不足", "额度已耗尽").any { body.contains(it, ignoreCase = true) } -> ErrorKind.QUOTA
+            status == 401 || status == 403 -> ErrorKind.SESSION_DEAD
             status == 404 -> ErrorKind.NOT_FOUND
             status == 429 -> ErrorKind.SOFT_RATE
             status in 500..599 -> ErrorKind.SERVER

@@ -318,6 +318,8 @@ class GatewayEngine(
     private var modelsSnapshotAt: Long = 0L
 
     private val modelsSnapshotRefreshing = AtomicBoolean(false)
+    private val snapshotLock = Any()
+    @Volatile private var catalogGeneration = 0L
 
     /** 供 HTTP 层复用同一套后台线程池与定时器。 */
     internal fun ioExecutor(): ThreadPoolExecutor = ioPool
@@ -865,6 +867,46 @@ class GatewayEngine(
         )
     }
 
+    /** 公开前缀可改；内部 providerId 仍引用原来的账号池和供应商设置。 */
+    internal fun publicPrefix(providerId: String): String =
+        (registry.get(providerId) as? CustomProvider)?.routePrefix ?: providerId
+
+    @Synchronized
+    fun saveCustomProvider(config: CustomProviderConfig, editingKey: String?) {
+        val providers = settingsRepository.loadCustomProviders().toMutableList()
+        val previous = providers.firstOrNull { it.key == editingKey }
+        val prefix = config.modelPrefix
+        require(prefix.isNotBlank() && prefix == CustomProviderConfig.normalizeKey(prefix)) { "模型前缀无效" }
+        require(!CustomProviderConfig.prefixTaken(providers, editingKey, prefix)) { "模型前缀已被占用" }
+        if (editingKey == null) {
+            require(config.key == prefix) { "新建供应商标识无效" }
+            providers.add(config)
+        } else {
+            require(previous != null && config.key == editingKey) { "原供应商不存在或已变更，请重新编辑" }
+            providers[providers.indexOf(previous)] = config
+        }
+        settingsRepository.saveCustomProviders(providers)
+        if (previous != null && previous.routePrefix != config.routePrefix) {
+            migrateModelReferences(previous.routePrefix, config.routePrefix)
+        }
+        reloadCustomProviders()
+        syncCustomAccounts(config)
+    }
+
+    private fun migrateModelReferences(old: String, new: String) {
+        fun rename(id: String): String = if (id.startsWith("$old/")) new + id.removePrefix(old) else id
+        val exposure = modelExposureSettings()
+        val migrated = exposure.exposed.mapTo(linkedSetOf(), ::rename)
+        if (migrated != exposure.exposed) updateModelExposure(exposure.copy(exposed = migrated))
+        clientKeyStore.list().forEach { client ->
+            val rules = client.allowedModels.map(::rename)
+            if (rules != client.allowedModels) clientKeyStore.update(client.copy(allowedModels = rules))
+        }
+        val table = pricingTable()
+        val prices = table.prices.mapKeys { rename(it.key) }
+        if (prices != table.prices) updatePricingTable(table.copy(prices = prices))
+    }
+
     /** 重新读取自定义供应商配置并登记（增删改后调用）。 */
     fun reloadCustomProviders() {
         // provider 集合即将变化，先失效域名表缓存（见 [providerHosts]）
@@ -879,6 +921,10 @@ class GatewayEngine(
                     config = config,
                 ),
             )
+        }
+        synchronized(snapshotLock) {
+            catalogGeneration++
+            modelsSnapshot = null
         }
     }
 
@@ -1306,6 +1352,51 @@ class GatewayEngine(
             }
         } catch (_: Exception) {
             account
+        }
+    }
+
+    /** 仅由用户在供应商详情确认后触发；每个账号独立检查，不经路由和重试。 */
+    fun checkProviderHealth(
+        providerId: String,
+        model: String,
+        onProgress: ((BatchProgress) -> Unit)? = null,
+    ): List<BatchActionResult> {
+        val provider = registry.require(providerId)
+        val targets = accounts(providerId).map { BatchTarget(providerId, it.uid) }
+        require(targets.isNotEmpty()) { "没有账号" }
+        return runBounded(targets, 2, onDone = { done, index ->
+            val uid = targets[index].uid
+            onProgress?.invoke(BatchProgress(done, targets.size, providerId, uid, pool.status(providerId, uid)?.nickname.orEmpty()))
+        }) { target ->
+            val uid = target.uid
+            val original = pool.account(providerId, uid)
+            val result = runCatching {
+                when {
+                    original == null -> AccountCheck.UNKNOWN
+                    pool.status(providerId, uid)?.disabled == true -> AccountCheck.LOGIN_REQUIRED
+                    else -> {
+                        val current = freshAccount(provider, original)
+                        val balance = refreshCredits(providerId, uid)
+                        when {
+                            !balance.known -> checkModelHealth(provider, current, model)
+                            balance.balance <= 0L || pool.status(providerId, uid)?.quotaExhausted == true -> AccountCheck.EMPTY
+                            else -> AccountCheck.READY
+                        }
+                    }
+                }
+            }.getOrDefault(AccountCheck.UNKNOWN)
+            val enabled = result.enabled
+            if (enabled != null && pool.account(providerId, uid) != null) {
+                pool.setEnabled(providerId, uid, enabled, result.message)
+                if (enabled) {
+                    pool.clearCooldown(providerId, uid)
+                    pool.clearQuotaExhausted(providerId, uid)
+                } else {
+                    sessionAffinity.invalidateAccount(providerId, uid)
+                    if (result == AccountCheck.EMPTY) pool.markQuotaExhausted(providerId, uid)
+                }
+            }
+            BatchActionResult(providerId, uid, original?.nickname.orEmpty(), enabled == true, result.message)
         }
     }
 
@@ -1741,6 +1832,7 @@ class GatewayEngine(
      * 「所有供应商都正常返回、只是确实一个模型都没有」（例如都未登录）不算失败，照常写入。
      */
     private fun refreshModelsSnapshot(): List<RoutedModel> {
+        val generation = catalogGeneration
         val catalog = modelsStreaming(totalTimeoutSeconds = MODELS_HTTP_BUDGET_SECONDS) { }
         val previous = modelsSnapshot
         val keepPrevious = catalog.models.isEmpty() && catalog.failures.isNotEmpty() && previous != null
@@ -1748,8 +1840,13 @@ class GatewayEngine(
             logWarn("模型目录全部拉取失败，保留上次快照（${catalog.failures.size} 家：${catalog.failures.keys}）")
         }
         val fresh = if (keepPrevious) previous else catalog.models
-        modelsSnapshot = fresh
-        modelsSnapshotAt = now()
+        synchronized(snapshotLock) {
+            // 改名之前开始的后台刷新不能把旧前缀写回来。
+            if (generation == catalogGeneration) {
+                modelsSnapshot = fresh
+                modelsSnapshotAt = now()
+            }
+        }
         return fresh
     }
 
@@ -1871,9 +1968,10 @@ class GatewayEngine(
     /** 无区域概念的供应商：用池里挑出的那一个账号拉一份目录。 */
     private fun fetchWholeProviderModels(provider: Provider): ProviderModelsChunk {
         val view = fetchCatalog(provider, pool.pick(provider.id))
+        val prefix = (provider as? CustomProvider)?.routePrefix ?: provider.id
         val models = view.models
             .filterNot { settings.onlyUsableModels && provider.isInternalModel(it.id) }
-            .map { RoutedModel(provider.id, provider.displayName, it, cached = view.fromFallback) }
+            .map { RoutedModel(provider.id, provider.displayName, it, routePrefix = prefix, cached = view.fromFallback) }
         return ProviderModelsChunk(
             provider.id,
             models,
@@ -1967,6 +2065,8 @@ class GatewayEngine(
             val rawPrefix = model.substring(0, slash).trim()
             val subModel = model.substring(slash + 1).trim()
             val normalized = normalizeProviderPrefix(rawPrefix)
+            // 失效的 custom: 前缀不能作为裸模型被其它供应商接管。
+            if (normalized == null && rawPrefix.startsWith(CUSTOM_PREFIX, ignoreCase = true)) return null
             if (normalized != null && registry.get(normalized) != null) {
                 // 区域型前缀（如 codebuddy-cn/glm-5.2）：路由到该供应商并把区域约束带上，
                 // 选号只在该区域的账号中进行
@@ -2049,9 +2149,7 @@ class GatewayEngine(
             val binding = sessionAffinity.lookup(sessionKey)
             if (binding != null && binding.providerId == providerId && binding.uid !in exclude) {
                 val account = pool.account(providerId, binding.uid)
-                if (account != null && isAccountUsable(providerId, binding.uid) && hasLoadCapacity(providerId, binding.uid)) {
-                    return account
-                }
+                if (account != null && preferBoundAccount(account, region, exclude)) return account
             }
         }
         val candidate = pickAccountIgnoringLoad(providerId, exclude, region) ?: return null
@@ -2059,10 +2157,19 @@ class GatewayEngine(
         return pickAccountIgnoringLoad(providerId, exclude, region, requireIdle = true) ?: candidate
     }
 
-    /** 账号当前是否可用（未禁用、未冷却）。亲和复用前的最后一道闸。 */
-    private fun isAccountUsable(providerId: String, uid: String): Boolean =
-        pool.statuses(providerId).firstOrNull { it.uid == uid }?.usable == true &&
-            !pool.isCooling(providerId, uid)
+    /** 亲和保留同余额的上下文缓存，不得覆盖额度耗尽、区域和余额优先策略。 */
+    private fun preferBoundAccount(account: ProviderAccount, region: String?, exclude: Set<String>): Boolean {
+        val id = account.providerId
+        val status = pool.status(id, account.uid) ?: return false
+        if (!status.usable || status.quotaExhausted || pool.isCooling(id, account.uid) || !hasLoadCapacity(id, account.uid)) return false
+        val regional = registry.get(id) as? dev.aigw.core.provider.RegionAwareSupport
+        if (region != null && regional != null && regional.regionOf(account) != region) return false
+        val strategy = accountStrategy()
+        if (strategy != dev.aigw.core.failover.AccountStrategy.SMART && strategy != dev.aigw.core.failover.AccountStrategy.USAGE) return true
+        val best = pickAccountIgnoringLoad(id, exclude, region, requireIdle = true) ?: return true
+        val other = pool.status(id, best.uid) ?: return true
+        return !other.creditsKnown || other.credits <= 0L || (status.creditsKnown && status.credits >= other.credits)
+    }
 
     private fun hasLoadCapacity(providerId: String, uid: String): Boolean =
         concurrencyGate.hasCapacity("$providerId/$uid")
@@ -2085,7 +2192,7 @@ class GatewayEngine(
         val statusByUid = pool.statuses(providerId).associateBy { it.uid }
         val candidates = pool.accounts(providerId)
             .filter { account -> account.uid !in exclude }
-            .filter { account -> statusByUid[account.uid]?.usable == true }
+            .filter { account -> statusByUid[account.uid]?.usable == true && !pool.isCooling(providerId, account.uid) }
             .filter { account -> regionAware.regionOf(account) == region }
             .filter { account -> idleFilter(account.uid) }
             .map { account ->
@@ -2287,6 +2394,10 @@ class GatewayEngine(
     }
 
     private fun normalizeProviderPrefix(prefix: String): String? {
+        if (prefix.startsWith(CUSTOM_PREFIX, ignoreCase = true)) {
+            val canonical = prefix.lowercase()
+            return registry.all().filterIsInstance<CustomProvider>().firstOrNull { it.routePrefix == canonical }?.id
+        }
         val existing = registry.get(prefix)
         if (existing != null) return existing.id
         val lower = prefix.lowercase()
@@ -2303,7 +2414,7 @@ class GatewayEngine(
             lower.startsWith("longcat-") -> "longcat"
             lower in listOf("today", "todayai", "tty") -> "today"
             lower.startsWith("today-") -> "today"
-            else -> if (lower.startsWith("custom:")) lower else null
+            else -> null
         }
     }
 

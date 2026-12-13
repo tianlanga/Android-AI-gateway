@@ -208,6 +208,51 @@ fun ProviderDetailScreen(
             }
         },
     ) {
+        if (accounts.isNotEmpty()) {
+            var confirmCheck by remember(providerId) { mutableStateOf(false) }
+            val suggested = defaultModel.ifBlank { providerModels.firstOrNull()?.model?.id.orEmpty() }
+            var checkModel by remember(providerId) { mutableStateOf("") }
+            SectionCard {
+                if (state.batchProgress == null) {
+                    OutlineActionButton("手动测活（${accounts.size} 个账号）") {
+                        checkModel = suggested
+                        confirmCheck = true
+                    }
+                } else {
+                    Text("检查进度：${state.batchProgress.done} / ${state.batchProgress.total}")
+                }
+                Text("先查余额，余额未知时才测试模型。", style = MaterialTheme.typography.bodySmall)
+            }
+            if (confirmCheck) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { confirmCheck = false },
+                    title = { Text("确认测活并调整开关？") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("将检查本供应商的全部账号，包括手动停用的账号。可用时开启，明确失效或余额不足时关闭。网络异常、模型不支持或限流时保留开关。")
+                            Text("查询不到余额时，每个账号会发送一次简短测试，可能消耗额度。")
+                            OutlinedTextField(
+                                value = checkModel,
+                                onValueChange = { checkModel = it },
+                                label = { Text("测试模型（不带供应商前缀）") },
+                                supportingText = { Text("留空使用默认模型或首个对话模型") },
+                                singleLine = true,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = {
+                            confirmCheck = false
+                            viewModel.checkProviderHealth(providerId, checkModel.trim())
+                        }) { Text("开始测活") }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(onClick = { confirmCheck = false }) { Text("取消") }
+                    },
+                )
+            }
+        }
+
         // LoginEntry 自带卡片，这里不再包一层，避免双层卡片
         ui.LoginEntry(accounts, actions)
         if (providerId in setOf("raccoon", "trae", "codebuddy", "cline", "catpaw", "copilot", "chatgpt", "today", "longcat")) {

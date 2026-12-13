@@ -46,6 +46,9 @@ import dev.aigw.core.gateway.RoutingGroup
 fun RoutingGroupsScreen(state: AppUiState, viewModel: AppViewModel, onBack: () -> Unit) {
     var editing by remember { mutableStateOf<RoutingGroup?>(null) }
     var creating by remember { mutableStateOf(false) }
+    val prefixes = remember(state.customProviders) {
+        state.customProviders.associate { it.providerId to it.routePrefix }
+    }
 
     PageScaffold(
         title = "路由组",
@@ -72,6 +75,7 @@ fun RoutingGroupsScreen(state: AppUiState, viewModel: AppViewModel, onBack: () -
             SectionLabel("已创建的组 · ${state.routingGroups.groups.size}")
             state.routingGroups.groups.forEachIndexed { index, group ->
                 RoutingGroupCard(
+                    prefixes = prefixes,
                     group = group,
                     enterIndex = index + 1,
                     onToggle = { enabled ->
@@ -91,6 +95,7 @@ fun RoutingGroupsScreen(state: AppUiState, viewModel: AppViewModel, onBack: () -
     if (creating || editing != null) {
         val current = editing
         RoutingGroupEditDialog(
+            prefixes = prefixes,
             current = current,
             models = state.models,
             onDismiss = {
@@ -108,6 +113,7 @@ fun RoutingGroupsScreen(state: AppUiState, viewModel: AppViewModel, onBack: () -
 
 @Composable
 private fun RoutingGroupCard(
+    prefixes: Map<String, String>,
     group: RoutingGroup,
     enterIndex: Int,
     onToggle: (Boolean) -> Unit,
@@ -135,7 +141,7 @@ private fun RoutingGroupCard(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         GroupFactRow(
             "成员",
-            if (group.members.isEmpty()) "尚未添加" else group.members.joinToString("、") { "${it.providerId}/${it.model}" },
+            if (group.members.isEmpty()) "尚未添加" else group.members.joinToString("、") { "${prefixes[it.providerId] ?: it.providerId}/${it.model}" },
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         GroupFactRow("调度", if (group.strategy == GroupStrategy.WEIGHT) "按权重随机" else "按优先级，同级按权重")
@@ -202,6 +208,7 @@ private fun GroupAction(text: String, onClick: () -> Unit) {
  */
 @Composable
 private fun RoutingGroupEditDialog(
+    prefixes: Map<String, String>,
     current: RoutingGroup?,
     models: List<dev.aigw.core.provider.RoutedModel>,
     onDismiss: () -> Unit,
@@ -256,7 +263,7 @@ private fun RoutingGroupEditDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "${member.providerId}/${member.model}",
+                                text = "${prefixes[member.providerId] ?: member.providerId}/${member.model}",
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f),
                                 maxLines = 1,
@@ -315,6 +322,7 @@ private fun RoutingGroupEditDialog(
                 }
                 rules.forEachIndexed { index, rule ->
                     GroupRuleEditor(
+                        prefixes = prefixes,
                         rule = rule,
                         members = members,
                         onChange = { next -> rules = rules.toMutableList().also { it[index] = next } },
@@ -343,8 +351,8 @@ private fun RoutingGroupEditDialog(
     )
 
     if (addingMember) {
-        val existingKeys = remember(members) {
-            members.map { "${it.providerId}/${it.model}" }.toSet()
+        val existingKeys = remember(members, prefixes) {
+            members.map { "${prefixes[it.providerId] ?: it.providerId}/${it.model}" }.toSet()
         }
         MultiSelectSheet(
             title = "选择成员",
@@ -380,6 +388,7 @@ private fun RoutingGroupEditDialog(
 
 @Composable
 private fun GroupRuleEditor(
+    prefixes: Map<String, String>,
     rule: GroupRule,
     members: List<GroupMember>,
     onChange: (GroupRule) -> Unit,
@@ -393,7 +402,7 @@ private fun GroupRuleEditor(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "交给 ${rule.targetProviderId}/${rule.targetModel}",
+                    text = "交给 ${prefixes[rule.targetProviderId] ?: rule.targetProviderId}/${rule.targetModel}",
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

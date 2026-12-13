@@ -308,13 +308,14 @@ private fun AppRoot(viewModel: AppViewModel, state: AppUiState) {
 
                 is SubPage.CustomProviderEdit -> CustomProviderScreen(
                     existing = state.customProviders.firstOrNull { it.key == page.key },
+                    providers = state.customProviders,
                     existingKeys = page.key
                         ?.let { key -> state.accountsOf("${ProviderUiRegistry.CUSTOM_PREFIX}$key") }
                         ?.map { viewModel.accountApiKey("${ProviderUiRegistry.CUSTOM_PREFIX}${page.key}", it.uid) }
                         ?.filter { it.isNotEmpty() }
                         .orEmpty(),
                     onSave = {
-                        viewModel.saveCustomProvider(it)
+                        viewModel.saveCustomProvider(it, page.key)
                         subPage = SubPage.ProviderDetail(it.providerId)
                     },
                     onDelete = {

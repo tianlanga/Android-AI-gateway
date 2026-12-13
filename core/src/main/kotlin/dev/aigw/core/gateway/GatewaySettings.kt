@@ -165,11 +165,18 @@ data class CustomProviderConfig(
     /** 手填或从 `/v1/models` 拉取的模型名列表。 */
     val models: List<String> = emptyList(),
     val catalogExtra: Map<String, Map<String, String>> = emptyMap(),
+    /** 仅用于对外模型 ID；改名不改变账号和路由组引用的 key。 */
+    val modelPrefix: String = key,
 ) {
     val providerId: String get() = "custom:$key"
+    val routePrefix: String get() = "custom:$modelPrefix"
+
+    fun prefixForName(value: String): String =
+        if (value.trim() == name) modelPrefix else deriveKey(value)
 
     fun toJson(): JsonObject = JsonObject().apply {
         addProperty("key", key)
+        addProperty("modelPrefix", modelPrefix)
         addProperty("name", name)
         addProperty("baseUrl", baseUrl)
         add("apiKeys", JsonArray().apply { apiKeys.forEach { add(it) } })
@@ -184,6 +191,9 @@ data class CustomProviderConfig(
     companion object {
         const val PROTOCOL_OPENAI = "openai"
 
+        fun prefixTaken(providers: List<CustomProviderConfig>, editingKey: String?, prefix: String): Boolean =
+            providers.any { it.key != editingKey && (it.key == prefix || it.modelPrefix == prefix) }
+
         fun fromJson(obj: JsonObject): CustomProviderConfig? {
             val key = obj.get("key")?.asString.orEmpty()
             val baseUrl = obj.get("baseUrl")?.asString.orEmpty()
@@ -192,6 +202,7 @@ data class CustomProviderConfig(
             val models = obj.arrayOrNull("models")?.mapNotNull { it.asString } ?: emptyList()
             return CustomProviderConfig(
                 key = key,
+                modelPrefix = obj.strOr("modelPrefix", key).ifBlank { key },
                 name = obj.get("name")?.asString.orEmpty().ifEmpty { key },
                 baseUrl = baseUrl,
                 apiKeys = keys,
@@ -211,7 +222,7 @@ data class CustomProviderConfig(
          * 留空则供应商存得住但活不过重启（`fromJson` 会把它当无效项丢掉）。
          */
         fun normalizeKey(raw: String): String = raw.trim().lowercase()
-            .replace(Regex("[^a-z0-9_-]+"), "-")
+            .replace(Regex("""[^\p{L}\p{N}_-]+"""), "-")
             .trim('-', '_')
 
         /** 由显示名称派生一个可用的短名，用于表单预填。 */

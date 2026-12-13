@@ -14,7 +14,7 @@ class AccountStrategyTest {
     private fun hour(now: Long, hours: Long): Long = now + hours * 3_600_000L
 
     @Test
-    fun `SMART 先按 priority 降序再按余额降序且忽略未知余额`() {
+    fun `SMART 先按余额降序且忽略未知余额`() {
         val candidates = listOf(
             AccountCandidate("a", priority = 10, credits = 100, creditsKnown = true),
             AccountCandidate("b", priority = 10, credits = 500, creditsKnown = true),
@@ -22,9 +22,8 @@ class AccountStrategyTest {
             AccountCandidate("d", priority = 10, credits = 800, creditsKnown = false),
         )
 
-        // priority=10 组内：b(500) > a(100) > d(未知按 0)；然后才轮到 priority=5 的 c
         assertEquals(
-            listOf("b", "a", "d", "c"),
+            listOf("c", "b", "a", "d"),
             orderAccounts(candidates, AccountStrategy.SMART),
         )
     }
