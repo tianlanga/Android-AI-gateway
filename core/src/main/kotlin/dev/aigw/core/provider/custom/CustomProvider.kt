@@ -68,9 +68,12 @@ class CustomProvider(
         val key = parseKey(account) ?: return FailedChatCall(401, "凭证无法解析")
         val streaming = isStreaming(openAiBody)
         val model = requestedModel(openAiBody)
+        // 有些 OpenAI-compatible 中转只实现流式接口；即使客户端请求非流式，也强制上游流式，
+        // 再由下方聚合 SSE 为普通 completion，避免把中转限制暴露给普通客户端。
+        val upstreamBody = forceStreaming(openAiBody)
 
         val conn = try {
-            openConnection(chatUrl(config.baseUrl), key, openAiBody, "POST")
+            openConnection(chatUrl(config.baseUrl), key, upstreamBody, "POST")
         } catch (e: Exception) {
             return FailedChatCall(0, e.message ?: "连接失败")
         }
@@ -234,6 +237,12 @@ class CustomProvider(
     private fun requestedModel(body: String): String =
         runCatching { JsonParser.parseString(body).asJsonObject.get("model")?.asString.orEmpty() }
             .getOrDefault("")
+
+    private fun forceStreaming(body: String): String {
+        val obj = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull() ?: return body
+        obj.addProperty("stream", true)
+        return obj.toString()
+    }
 
     private fun isStreaming(body: String): Boolean =
         runCatching { JsonParser.parseString(body).asJsonObject.get("stream")?.asBoolean ?: false }
