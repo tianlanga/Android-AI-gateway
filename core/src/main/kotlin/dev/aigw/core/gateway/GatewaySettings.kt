@@ -169,6 +169,7 @@ data class CustomProviderConfig(
     val modelPrefix: String = key,
     val streamOnly: String = "",
     val originator: String = "",
+    val keepBasePath: Boolean = false,
 ) {
     val forceStream: Boolean get() = isStreamOnly(streamOnly)
     val providerId: String get() = "custom:$key"
@@ -187,6 +188,7 @@ data class CustomProviderConfig(
         addProperty("userAgent", userAgent)
         addProperty("streamOnly", streamOnly)
         addProperty("originator", originator)
+        addProperty("keepBasePath", keepBasePath)
         add("catalogExtra", JsonObject().apply {
             catalogExtra.forEach { (id, extras) -> add(id, JsonObject().apply { extras.forEach { (k,v) -> addProperty(k,v) } }) }
         })
@@ -223,6 +225,7 @@ data class CustomProviderConfig(
                 protocol = obj.get("protocol")?.asString.orEmpty().ifEmpty { PROTOCOL_OPENAI },
                 userAgent = obj.get("userAgent")?.asString.orEmpty(),
                 streamOnly = obj.strOr("streamOnly", ""),
+                keepBasePath = obj.boolOr("keepBasePath", false),
                 originator = obj.strOr("originator", obj.strOr("header.originator", "")),
                 models = models,
                 catalogExtra = obj.objOrNull("catalogExtra")?.entrySet()?.filter { it.value.isJsonObject }?.associate { (id, row) ->

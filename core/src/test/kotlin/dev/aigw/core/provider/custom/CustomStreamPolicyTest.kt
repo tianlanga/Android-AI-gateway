@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 class CustomStreamPolicyTest {
     @Test
     fun `old configs keep defaults and custom settings round trip`() {
-        val config = CustomProviderConfig("t", "Test", "https://example.com", emptyList(), streamOnly = "YES", originator = "relay-a")
+        val config = CustomProviderConfig("t", "Test", "https://example.com", emptyList(), streamOnly = "YES", originator = "relay-a", keepBasePath = true)
         assertTrue(config.forceStream)
         assertEquals(config, CustomProviderConfig.fromJson(config.toJson()))
         val old = config.toJson().apply { remove("streamOnly"); remove("originator") }
@@ -36,7 +36,8 @@ class CustomStreamPolicyTest {
         val received = AtomicReference("")
         val header = AtomicReference<String?>()
         val responses = protocol == "responses"
-        server.createContext(if (responses) "/v1/responses" else "/v1/chat/completions") { exchange ->
+        val prefix = if (streaming) "/relay" else "/v1"
+        server.createContext(prefix + if (responses) "/responses" else "/chat/completions") { exchange ->
             header.set(exchange.requestHeaders.getFirst("originator"))
             received.set(exchange.requestBody.bufferedReader().use { it.readText() })
             val frames = if (responses) {
@@ -55,7 +56,7 @@ class CustomStreamPolicyTest {
         server.start()
         try {
             val config = CustomProviderConfig(
-                "t", "Test", "http://127.0.0.1:${server.address.port}/v1", listOf("key"),
+                "t", "Test", "http://127.0.0.1:${server.address.port}$prefix", listOf("key"), keepBasePath = streaming,
                 protocol = protocol, streamOnly = "streamOnly=yes", originator = if (streaming) "header.originator=relay-a" else "",
             )
             val account = ProviderAccount("custom:t", "u1", "Test", CustomProvider.secretOf("key"))

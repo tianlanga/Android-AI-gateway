@@ -322,8 +322,8 @@ private fun AppRoot(viewModel: AppViewModel, state: AppUiState) {
                         viewModel.removeCustomProvider(it)
                         subPage = null
                     },
-                    onFetchModels = { baseUrl, apiKey, userAgent, originator, onResult ->
-                        viewModel.fetchCustomCatalog(baseUrl, apiKey, userAgent, originator, onResult)
+                    onFetchModels = { baseUrl, apiKey, userAgent, originator, keepBasePath, onResult ->
+                        viewModel.fetchCustomCatalog(baseUrl, apiKey, userAgent, originator, keepBasePath, onResult)
                     },
                     onBack = {
                         subPage = page.key?.let { SubPage.ProviderDetail(ProviderUiRegistry.CUSTOM_PREFIX + it) }

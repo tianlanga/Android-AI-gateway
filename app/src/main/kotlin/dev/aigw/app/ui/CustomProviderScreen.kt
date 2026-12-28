@@ -48,7 +48,7 @@ fun CustomProviderScreen(
     existingKeys: List<String>,
     onSave: (CustomProviderConfig) -> Unit,
     onDelete: ((String) -> Unit)?,
-    onFetchModels: (baseUrl: String, apiKey: String, userAgent: String, originator: String, onResult: (dev.aigw.core.provider.custom.ModelFetchResult) -> Unit) -> Unit,
+    onFetchModels: (baseUrl: String, apiKey: String, userAgent: String, originator: String, keepBasePath: Boolean, onResult: (dev.aigw.core.provider.custom.ModelFetchResult) -> Unit) -> Unit,
     onBack: () -> Unit,
 ) {
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
@@ -75,7 +75,8 @@ fun CustomProviderScreen(
     var presetId by remember { mutableStateOf("") }
 
     val baseUrlValue = baseUrl.trim()
-    val normalizedBase = remember(baseUrlValue) { CustomProvider.normalizeBaseUrl(baseUrlValue) }
+    var keepBasePath by remember { mutableStateOf(existing?.keepBasePath ?: false) }
+    val normalizedBase = CustomProvider.normalizeBaseUrl(baseUrlValue, keepBasePath)
     val firstKey = apiKeysText.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
     val parsedModels = modelsText.lines().map { it.trim() }.filter { it.isNotEmpty() }
 
@@ -110,6 +111,7 @@ fun CustomProviderScreen(
                                 name = preset.name
                                 prefixOverride = preset.id
                                 baseUrl = preset.baseUrl
+                                keepBasePath = false
                                 if (preset.models.isNotEmpty()) modelsText = preset.models.joinToString("\n")
                                 fetchError = ""
                             },
@@ -157,7 +159,7 @@ fun CustomProviderScreen(
                 supportingText = {
                     Text(
                         text = if (normalizedBase.isEmpty()) {
-                            "域名或带 /v1 的地址都行，/v1 会自动补齐"
+                            "填写接口根地址，在下方选择是否自动补 /v1"
                         } else {
                             "实际请求 $normalizedBase/${if (protocol == "responses") "responses" else "chat/completions"}"
                         },
@@ -165,6 +167,11 @@ fun CustomProviderScreen(
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChoiceChip(text = "自动补 /v1", selected = !keepBasePath, onClick = { keepBasePath = false })
+                ChoiceChip(text = "保留原路径（Magpie）", selected = keepBasePath, onClick = { keepBasePath = true })
+            }
+            if (normalizedBase.isNotEmpty()) Text("模型列表：$normalizedBase/models")
             OutlinedTextField(
                 value = userAgent,
                 onValueChange = { userAgent = it.replace("\r", "").replace("\n", "") },
@@ -222,7 +229,7 @@ fun CustomProviderScreen(
                             else -> {
                                 fetchError = ""
                                 fetching = true
-                                onFetchModels(baseUrlValue, firstKey, userAgent.trim(), originator.trim()) { result ->
+                                onFetchModels(baseUrlValue, firstKey, userAgent.trim(), originator.trim(), keepBasePath) { result ->
                                     fetching = false
                                     if (result.error.isEmpty()) {
                                         extras = result.extras
@@ -344,9 +351,10 @@ fun CustomProviderScreen(
                                 modelPrefix = normalizedKey,
                                 name = name.trim(),
                                 baseUrl = baseUrlValue,
+                                keepBasePath = keepBasePath,
                                 apiKeys = apiKeysText.lines(),
                                 models = parsedModels,
-                                catalogExtra = if (CustomProvider.normalizeBaseUrl(extrasUrl) == normalizedBase) extras.filterKeys { it in parsedModels } else emptyMap(),
+                                catalogExtra = if (CustomProvider.normalizeBaseUrl(extrasUrl, keepBasePath) == normalizedBase) extras.filterKeys { it in parsedModels } else emptyMap(),
                                 protocol = protocol,
                                 userAgent = userAgent.trim(),
                                 streamOnly = CustomProviderConfig.optionValue(streamOnly, "streamOnly"),

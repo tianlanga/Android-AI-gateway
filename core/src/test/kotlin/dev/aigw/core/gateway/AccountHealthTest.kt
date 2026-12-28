@@ -56,6 +56,10 @@ class AccountHealthTest {
         assertEquals(ErrorKind.QUOTA, custom.classify(429, """{"error":{"code":"insufficient_quota"}}""").kind)
         assertEquals(ErrorKind.SOFT_RATE, custom.classify(429, "rate limit").kind)
         assertEquals(ErrorKind.QUOTA, custom.classify(403, "余额不足").kind)
+        val rejection = custom.classify(403, """{"error":{"code":"not_allowed","message":"denied"}}""")
+        assertEquals(ErrorKind.CLIENT, rejection.kind)
+        assertEquals("上游 HTTP 403 not_allowed: denied", rejection.message)
+        assertEquals(ErrorKind.SESSION_DEAD, custom.classify(401, "unauthorized").kind)
     }
 
     @Test

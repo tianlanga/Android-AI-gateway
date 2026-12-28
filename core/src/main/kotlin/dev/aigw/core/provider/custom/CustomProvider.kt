@@ -85,7 +85,8 @@ class CustomProvider(
         } catch (e: Exception) {
             return FailedChatCall(400, e.message ?: "上游请求转换失败")
         }
-        val endpoint = if (responses) "${normalizeBaseUrl(config.baseUrl)}/responses" else chatUrl(config.baseUrl)
+        val base = normalizeBaseUrl(config.baseUrl, config.keepBasePath)
+        val endpoint = if (responses) "$base/responses" else "$base/chat/completions"
         val conn = try {
             openConnection(endpoint, key, requestBody, "POST", config.userAgent, config.originator)
         } catch (e: Exception) {
@@ -100,6 +101,9 @@ class CustomProvider(
         if (status !in 200..299) {
             val body = runCatching { HttpSupport.readLimited(conn.errorStream) }.getOrDefault("")
             conn.disconnect()
+            if (status in 300..399) {
+                return FailedChatCall(400, "上游 HTTP $status 重定向，请填写最终接口地址；未转发凭证")
+            }
             return FailedChatCall(status, body)
         }
 
@@ -179,7 +183,7 @@ class CustomProvider(
         val key = parseKey(account) ?: return MediaCall.Failure(401, "凭证无法解析")
 
         val conn = try {
-            openConnection(audioUrl(config.baseUrl), key, request.rawBody, request.rawContentType, "POST", config.userAgent, config.originator)
+            openConnection("${normalizeBaseUrl(config.baseUrl, config.keepBasePath)}/audio/transcriptions", key, request.rawBody, request.rawContentType, "POST", config.userAgent, config.originator)
         } catch (e: Exception) {
             return MediaCall.Failure(0, e.message ?: "连接失败")
         }
@@ -214,11 +218,13 @@ class CustomProvider(
     }
 
     override fun classify(status: Int, body: String): UpstreamError {
-        val message = extractMessage(body).ifEmpty { "上游 HTTP $status" + bodySnippet(body) }
+        val detail = extractMessage(body).ifEmpty { bodySnippet(body) }
+        val message = "上游 HTTP $status $detail".trim()
         val kind = when {
             status == 402 -> ErrorKind.QUOTA
             status in 400..499 && listOf("insufficient_quota", "insufficient_balance", "insufficient balance", "余额不足", "额度已耗尽").any { body.contains(it, ignoreCase = true) } -> ErrorKind.QUOTA
-            status == 401 || status == 403 -> ErrorKind.SESSION_DEAD
+            status == 401 -> ErrorKind.SESSION_DEAD
+            status == 403 -> ErrorKind.CLIENT
             status == 404 -> ErrorKind.NOT_FOUND
             status == 429 -> ErrorKind.SOFT_RATE
             status in 500..599 -> ErrorKind.SERVER
@@ -269,13 +275,12 @@ class CustomProvider(
     private fun extractMessage(body: String): String {
         if (body.isEmpty()) return ""
         val obj = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull() ?: return ""
-        obj.objOrNull("error")?.let { error ->
-            error.get("message")?.asString?.takeIf { it.isNotEmpty() }?.let { return it }
+        val error = obj.objOrNull("error") ?: obj
+        val code = error.stringOrNull("code")?.takeIf { it.matches(Regex("[A-Za-z0-9_.-]{1,64}")) }
+        val message = listOf("message", "msg", "detail").firstNotNullOfOrNull { field ->
+            error.stringOrNull(field) ?: obj.stringOrNull(field)
         }
-        for (key in listOf("message", "msg", "detail")) {
-            obj.get(key)?.asString?.takeIf { it.isNotEmpty() }?.let { return it }
-        }
-        return ""
+        return listOfNotNull(code, message).joinToString(": ")
     }
 
     companion object {
@@ -288,7 +293,7 @@ class CustomProvider(
          * 不规范化时 `https://api.x.com` 会被拼成 `https://api.x.com/chat/completions`（缺 `/v1`，必 404），
          * 而界面上看不出问题。规则：去掉对话/模型端点尾巴，末尾不是版本段（`/v1`、`/api/v4`）就补 `/v1`。
          */
-        fun normalizeBaseUrl(raw: String): String {
+        fun normalizeBaseUrl(raw: String, keepBasePath: Boolean = false): String {
             var base = raw.trim().trimEnd('/')
             if (base.isEmpty()) return ""
             for (suffix in listOf("/chat/completions", "/audio/transcriptions", "/responses", "/models")) {
@@ -299,7 +304,7 @@ class CustomProvider(
             if (base.isEmpty()) return ""
             val path = runCatching { java.net.URI(base).path.orEmpty() }.getOrDefault("")
             val hasVersion = VERSION_SUFFIX.containsMatchIn(path)
-            return if (hasVersion) base else "$base/v1"
+            return if (keepBasePath || hasVersion) base else "$base/v1"
         }
 
         /** 实际会请求的对话地址，给界面做预览用。 */
@@ -315,10 +320,10 @@ class CustomProvider(
          * 失败原因必须原样带回：所有错误都压成「空列表」时，界面只能笼统地说
          * 「检查地址与 Key」，用户无从判断是 401、404 还是网络不通。
          */
-        fun fetchModels(baseUrl: String, apiKey: String, userAgent: String = "", originator: String = ""): ModelFetchResult {
+        fun fetchModels(baseUrl: String, apiKey: String, userAgent: String = "", originator: String = "", keepBasePath: Boolean = false): ModelFetchResult {
             if (baseUrl.isBlank()) return ModelFetchResult(emptyList(), "先填写接口地址")
             val conn = try {
-                openConnection(url = modelsUrl(baseUrl), key = apiKey, body = null as String?, method = "GET", userAgent = userAgent, originator = originator)
+                openConnection(url = "${normalizeBaseUrl(baseUrl, keepBasePath)}/models", key = apiKey, body = null as String?, method = "GET", userAgent = userAgent, originator = originator)
             } catch (e: Exception) {
                 return ModelFetchResult(emptyList(), "连接失败：${e.message ?: "未知错误"}")
             }
@@ -326,7 +331,7 @@ class CustomProvider(
                 val status = conn.responseCode
                 if (status !in 200..299) {
                     val body = runCatching { HttpSupport.readLimited(conn.errorStream) }.getOrDefault("")
-                    return ModelFetchResult(emptyList(), describeModelFetchFailure(status, baseUrl, body))
+                    return ModelFetchResult(emptyList(), describeModelFetchFailure(status, conn.url.toString(), body))
                 }
                 val text = HttpSupport.readLimited(conn.inputStream)
                 val obj = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull()
@@ -353,11 +358,11 @@ class CustomProvider(
         }
 
         /** 把 HTTP 状态翻译成用户能照着修的一句话。 */
-        private fun describeModelFetchFailure(status: Int, baseUrl: String, body: String): String {
+        private fun describeModelFetchFailure(status: Int, endpoint: String, body: String): String {
             val snippet = body.trim().take(160).ifEmpty { "（空）" }
             return when (status) {
                 401, 403 -> "HTTP $status：Key 无效，或这个 Key 没有查看模型的权限。原始返回：$snippet"
-                404 -> "HTTP 404：接口地址不对，已按 ${modelsUrl(baseUrl)} 请求。原始返回：$snippet"
+                404 -> "HTTP 404：接口地址不对，已按 $endpoint 请求。原始返回：$snippet"
                 429 -> "HTTP 429：请求太频繁或额度用尽，稍后再试"
                 in 500..599 -> "HTTP $status：上游服务异常，稍后再试"
                 else -> "HTTP $status：$snippet"
@@ -419,7 +424,6 @@ class CustomProvider(
         }
 
         /** 转写端点：去掉 baseUrl 尾部的对话/模型路径后挂 `/audio/transcriptions`。 */
-        private fun audioUrl(baseUrl: String): String = "${normalizeBaseUrl(baseUrl)}/audio/transcriptions"
 
         private fun chatUrl(baseUrl: String): String = "${normalizeBaseUrl(baseUrl)}/chat/completions"
 

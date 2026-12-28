@@ -1426,15 +1426,15 @@ class AppViewModel(
     fun fetchCustomModels(providerId: String, baseUrl: String, apiKey: String, onResult: (List<String>, String) -> Unit) {
         val provider = engine.settingsRepository.loadCustomProviders()
             .firstOrNull { it.providerId == providerId && it.baseUrl == baseUrl }
-        fetchCustomCatalog(baseUrl, apiKey, provider?.userAgent.orEmpty(), provider?.originator.orEmpty()) { onResult(it.models, it.error) }
+        fetchCustomCatalog(baseUrl, apiKey, provider?.userAgent.orEmpty(), provider?.originator.orEmpty(), provider?.keepBasePath == true) { onResult(it.models, it.error) }
     }
 
     /** 用当前填写的地址与 Key 拉取模型列表（新建供应商时还没保存也能用）。 */
-    fun fetchCustomCatalog(baseUrl: String, apiKey: String, userAgent: String, originator: String, onResult: (dev.aigw.core.provider.custom.ModelFetchResult) -> Unit) {
+    fun fetchCustomCatalog(baseUrl: String, apiKey: String, userAgent: String, originator: String, keepBasePath: Boolean, onResult: (dev.aigw.core.provider.custom.ModelFetchResult) -> Unit) {
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = "正在拉取模型")
             val result = withContext(Dispatchers.IO) {
-                runCatching { CustomProvider.fetchModels(baseUrl, apiKey, userAgent, originator) }
+                runCatching { CustomProvider.fetchModels(baseUrl, apiKey, userAgent, originator, keepBasePath) }
             }
             _state.value = _state.value.copy(busy = "")
             result.fold(
