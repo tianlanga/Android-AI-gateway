@@ -14,6 +14,23 @@ import kotlin.test.assertTrue
  */
 class CustomProviderSyncTest {
 
+    @Test
+    fun `manual retry clears automatic disable and bulk only affects selected provider`() {
+        val gateway = engine()
+        gateway.syncCustomAccounts(config(listOf("a", "b")))
+        gateway.syncCustomAccounts(config(listOf("c")).copy(key = "other"))
+        val id = "custom:site"
+        val uid = gateway.accounts(id).first().uid
+        gateway.pool.disable(id, uid, "expired")
+        gateway.setAccountEnabled(id, uid, true)
+        assertTrue(gateway.accounts(id).all { it.usable })
+        assertEquals(2, gateway.setAllAccountsEnabled(id, false))
+        assertTrue(gateway.accounts(id).none { it.usable })
+        assertTrue(gateway.accounts("custom:other").single().usable)
+        gateway.setAllAccountsEnabled(id, true)
+        assertTrue(gateway.accounts(id).all { it.usable })
+    }
+
     private fun engine() = GatewayEngine(InMemoryKeyValueStore())
 
     private fun config(keys: List<String>) = CustomProviderConfig(

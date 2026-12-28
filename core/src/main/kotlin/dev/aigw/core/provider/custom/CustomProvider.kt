@@ -77,7 +77,7 @@ class CustomProvider(
         val requestBody = try {
             when {
                 responses -> ResponsesAdapter.request(openAiBody, config.forceStream)
-                config.forceStream && !streaming -> JsonParser.parseString(openAiBody).asJsonObject.apply {
+                config.forceStream -> JsonParser.parseString(openAiBody).asJsonObject.apply {
                     addProperty("stream", true)
                 }.toString()
                 else -> openAiBody
@@ -403,8 +403,9 @@ class CustomProvider(
                 readTimeoutMs = READ_TIMEOUT_MS,
                 body = null,
             ) { conn ->
-                conn.setRequestProperty("Accept", "text/event-stream, application/json")
-                if (originator.isNotBlank()) conn.setRequestProperty("originator", originator.trim())
+                conn.setRequestProperty("Accept", "application/json, text/event-stream")
+                val header = CustomProviderConfig.optionValue(originator, "header.originator")
+                if (header.isNotEmpty()) conn.setRequestProperty("originator", header)
                 if (userAgent.isNotBlank()) conn.setRequestProperty("User-Agent", userAgent.trim())
                 if (key.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer $key")
                 if (contentType != null) conn.setRequestProperty("Content-Type", contentType)

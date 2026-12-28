@@ -146,7 +146,7 @@ fun AccountEnableSwitch(
     modifier: Modifier = Modifier,
 ) {
     Switch(
-        checked = account.enabled,
+        checked = account.usable,
         onCheckedChange = { actions.onToggleAccount(providerId, account.uid, it) },
         modifier = modifier,
     )
@@ -232,6 +232,11 @@ fun AccountCardShell(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+            if (!account.usable) {
+                androidx.compose.material3.TextButton(onClick = {
+                    actions.onToggleAccount(providerId, account.uid, true)
+                }) { Text("重新启用") }
             }
             Text(
                 text = accountCreditsText(account),

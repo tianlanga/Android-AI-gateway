@@ -1423,9 +1423,9 @@ class AppViewModel(
     }
 
     /** Existing account-detail entry uses the saved provider headers. */
-    fun fetchCustomModels(baseUrl: String, apiKey: String, onResult: (List<String>, String) -> Unit) {
+    fun fetchCustomModels(providerId: String, baseUrl: String, apiKey: String, onResult: (List<String>, String) -> Unit) {
         val provider = engine.settingsRepository.loadCustomProviders()
-            .firstOrNull { it.baseUrl == baseUrl && apiKey in it.apiKeys }
+            .firstOrNull { it.providerId == providerId && it.baseUrl == baseUrl }
         fetchCustomCatalog(baseUrl, apiKey, provider?.userAgent.orEmpty(), provider?.originator.orEmpty()) { onResult(it.models, it.error) }
     }
 
@@ -1623,6 +1623,11 @@ class AppViewModel(
         if (outcome.ok) "登录成功：${outcome.nickname.ifEmpty { outcome.uid }}" else "失败：${outcome.error}"
 
     // ------------------------------------------------------------------ 账号
+
+    fun setAllAccountsEnabled(providerId: String, enabled: Boolean) = action {
+        val count = engine.setAllAccountsEnabled(providerId, enabled)
+        if (enabled) "已启用 $count 个账号" else "已停用 $count 个账号"
+    }
 
     fun setAccountEnabled(providerId: String, uid: String, enabled: Boolean) = action {
         engine.setAccountEnabled(providerId, uid, enabled)

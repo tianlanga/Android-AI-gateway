@@ -974,8 +974,20 @@ class GatewayEngine(
         return removed
     }
 
+    fun setAllAccountsEnabled(providerId: String, enabled: Boolean): Int {
+        val targets = accounts(providerId)
+        targets.forEach { setAccountEnabled(providerId, it.uid, enabled) }
+        return targets.size
+    }
+
     fun setAccountEnabled(providerId: String, uid: String, enabled: Boolean) {
-        pool.setEnabled(providerId, uid, enabled, reason = if (enabled) "" else "手动停用")
+        if (pool.status(providerId, uid) == null) return
+        pool.setEnabled(providerId, uid, enabled, reason = if (enabled) "" else "手动停用", manualRetry = true)
+        if (enabled) {
+            pool.clearCooldown(providerId, uid)
+        } else {
+            sessionAffinity.invalidateAccount(providerId, uid)
+        }
         log("${if (enabled) "启用" else "停用"}账号：$providerId/$uid")
     }
 

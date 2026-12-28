@@ -246,10 +246,11 @@ class AccountPool(
 
     // ---------------------------------------------------------------- 状态
 
-    fun setEnabled(providerId: String, uid: String, enabled: Boolean, reason: String = "") {
+    fun setEnabled(providerId: String, uid: String, enabled: Boolean, reason: String = "", manualRetry: Boolean = false) {
         val found = lock.write {
             val entry = entries[keyOf(providerId, uid)] ?: return@write false
             entry.enabled = enabled
+            if (enabled && manualRetry) entry.disabled = false
             if (!enabled) {
                 if (reason.isNotEmpty()) entry.reason = reason
             } else if (entry.reason.isNotEmpty() && !entry.disabled) {
@@ -301,7 +302,7 @@ class AccountPool(
         return found
     }
 
-    /** 凭证失效：硬禁用，只能重新登录恢复。 */
+    /** 凭证失效：硬禁用，重新登录或手动启用后重试。 */
     fun disable(providerId: String, uid: String, reason: String) {
         val found = lock.write {
             val entry = entries[keyOf(providerId, uid)] ?: return@write false

@@ -16,9 +16,15 @@ internal object ResponsesAdapter {
         dst.addProperty("store", false)
         (src.get("max_completion_tokens") ?: src.get("max_tokens"))?.let { dst.add("max_output_tokens", it) }
         val input = JsonArray()
+        val instructions = mutableListOf<String>()
         src.getAsJsonArray("messages")?.forEach { element ->
             val msg = element.asJsonObject
             val role = msg.get("role").asString
+            val system = msg.get("content")
+            if (stream && input.size() == 0 && role == "system" && system?.isJsonPrimitive == true) {
+                instructions.add(system.asString)
+                return@forEach
+            }
             if (role == "tool") {
                 input.add(JsonObject().apply {
                     addProperty("type", "function_call_output")
@@ -63,6 +69,7 @@ internal object ResponsesAdapter {
                 }
             }
         }
+        if (instructions.isNotEmpty()) dst.addProperty("instructions", instructions.joinToString("\n\n"))
         dst.add("input", input)
         src.getAsJsonArray("tools")?.let { tools ->
             dst.add("tools", JsonArray().apply {

@@ -178,7 +178,7 @@ fun CustomProviderScreen(
                 value = originator,
                 onValueChange = { originator = it.filter { c -> c in ' '..'~' } },
                 label = { Text("header.originator（可选）") },
-                supportingText = { Text("仅填请求头的值（可打印 ASCII）；用于获取模型、对话和语音转写，留空不发送") },
+                supportingText = { Text("填写值或 header.originator=值；留空不发送") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -349,8 +349,8 @@ fun CustomProviderScreen(
                                 catalogExtra = if (CustomProvider.normalizeBaseUrl(extrasUrl) == normalizedBase) extras.filterKeys { it in parsedModels } else emptyMap(),
                                 protocol = protocol,
                                 userAgent = userAgent.trim(),
-                                streamOnly = streamOnly.trim(),
-                                originator = originator.trim(),
+                                streamOnly = CustomProviderConfig.optionValue(streamOnly, "streamOnly"),
+                                originator = CustomProviderConfig.optionValue(originator, "header.originator"),
                             ),
                         )
                     }

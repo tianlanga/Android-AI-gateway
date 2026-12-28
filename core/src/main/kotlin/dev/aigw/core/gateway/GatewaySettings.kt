@@ -196,7 +196,14 @@ data class CustomProviderConfig(
     companion object {
         const val PROTOCOL_OPENAI = "openai"
 
-        fun isStreamOnly(value: String): Boolean = value.trim().lowercase() in setOf("yes", "true", "1", "on")
+        fun optionValue(value: String, key: String): String {
+            val raw = value.trim()
+            return if ('=' in raw && raw.substringBefore('=').trim().equals(key, ignoreCase = true)) {
+                raw.substringAfter('=').trim()
+            } else raw
+        }
+
+        fun isStreamOnly(value: String): Boolean = optionValue(value, "streamOnly").lowercase() in setOf("yes", "true", "1", "on")
 
         fun prefixTaken(providers: List<CustomProviderConfig>, editingKey: String?, prefix: String): Boolean =
             providers.any { it.key != editingKey && (it.key == prefix || it.modelPrefix == prefix) }
@@ -216,7 +223,7 @@ data class CustomProviderConfig(
                 protocol = obj.get("protocol")?.asString.orEmpty().ifEmpty { PROTOCOL_OPENAI },
                 userAgent = obj.get("userAgent")?.asString.orEmpty(),
                 streamOnly = obj.strOr("streamOnly", ""),
-                originator = obj.strOr("originator", ""),
+                originator = obj.strOr("originator", obj.strOr("header.originator", "")),
                 models = models,
                 catalogExtra = obj.objOrNull("catalogExtra")?.entrySet()?.filter { it.value.isJsonObject }?.associate { (id, row) ->
                     id to row.asJsonObject.entrySet().filter { it.value.isJsonPrimitive }.associate { it.key to it.value.asString }

@@ -146,7 +146,7 @@ fun ProviderDetailScreen(
             customModelsOf = { id -> viewModel.customModels(id) },
             customBaseUrlOf = { id -> viewModel.customBaseUrl(id) },
             onFetchCustomModels = { baseUrl, apiKey, onResult ->
-                viewModel.fetchCustomModels(baseUrl, apiKey, onResult)
+                viewModel.fetchCustomModels(providerId, baseUrl, apiKey, onResult)
             },
             onRefreshCredits = { id, uid -> viewModel.refreshCredits(id, uid) },
             onAction = { id, uid, action, payload -> viewModel.performAction(id, uid, action, payload) },
@@ -214,12 +214,35 @@ fun ProviderDetailScreen(
             viewModel.dismissBatchOutcome()
         }
         if (accounts.isNotEmpty()) {
+            var bulk by remember(providerId) { mutableStateOf<Boolean?>(null) }
+            bulk?.let { enable ->
+                val label = if (enable) "全部启用" else "全部停用"
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { bulk = null },
+                    title = { Text("$label（${accounts.size} 个账号）？") },
+                    text = { Text(if (enable) "仅影响本供应商，包括自动停用的账号。凭证失效仍需重新登录。" else "本供应商所有账号都将停止参与新请求，不删除账号。") },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = {
+                            bulk = null
+                            viewModel.setAllAccountsEnabled(providerId, enable)
+                        }) { Text(label) }
+                    },
+                    dismissButton = { androidx.compose.material3.TextButton(onClick = { bulk = null }) { Text("取消") } },
+                )
+            }
             var confirmCheck by remember(providerId) { mutableStateOf(false) }
             var onlyPassed by remember(providerId) { mutableStateOf(true) }
             val suggested = defaultModel.ifBlank { providerModels.firstOrNull()?.model?.id.orEmpty() }
             var checkModel by remember(providerId) { mutableStateOf("") }
             SectionCard {
                 if (state.batchProgress == null) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) { OutlineActionButton("全部启用") { bulk = true } }
+                        Column(Modifier.weight(1f)) { OutlineActionButton("全部停用") { bulk = false } }
+                    }
+                    if (!providerSettings.enabled) {
+                        Text("供应商总开关已关闭，请在下方供应商设置中另行启用。")
+                    }
                     OutlineActionButton("手动测活（${accounts.size} 个账号）") {
                         checkModel = suggested
                         confirmCheck = true
