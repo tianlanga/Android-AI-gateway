@@ -14,10 +14,11 @@ import kotlin.test.assertTrue
 class CustomStreamPolicyTest {
     @Test
     fun `old configs keep defaults and custom settings round trip`() {
-        val config = CustomProviderConfig("t", "Test", "https://example.com", emptyList(), streamOnly = "YES")
+        val config = CustomProviderConfig("t", "Test", "https://example.com", emptyList(), streamOnly = "YES", originator = "relay-a")
         assertTrue(config.forceStream)
         assertEquals(config, CustomProviderConfig.fromJson(config.toJson()))
-        val old = config.toJson().apply { remove("streamOnly") }
+        val old = config.toJson().apply { remove("streamOnly"); remove("originator") }
+        assertEquals("", CustomProviderConfig.fromJson(old)?.originator)
         assertFalse(requireNotNull(CustomProviderConfig.fromJson(old)).forceStream)
         assertFalse(config.copy(streamOnly = "no").forceStream)
         assertFalse(JsonParser.parseString(ResponsesAdapter.request("""{"stream":true}""")).asJsonObject["stream"].asBoolean)
@@ -33,8 +34,10 @@ class CustomStreamPolicyTest {
     private fun checkExchange(protocol: String, streaming: Boolean) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val received = AtomicReference("")
+        val header = AtomicReference<String?>()
         val responses = protocol == "responses"
         server.createContext(if (responses) "/v1/responses" else "/v1/chat/completions") { exchange ->
+            header.set(exchange.requestHeaders.getFirst("originator"))
             received.set(exchange.requestBody.bufferedReader().use { it.readText() })
             val frames = if (responses) {
                 listOf(
@@ -53,12 +56,13 @@ class CustomStreamPolicyTest {
         try {
             val config = CustomProviderConfig(
                 "t", "Test", "http://127.0.0.1:${server.address.port}/v1", listOf("key"),
-                protocol = protocol, streamOnly = "yes",
+                protocol = protocol, streamOnly = "yes", originator = if (streaming) "relay-a" else "",
             )
             val account = ProviderAccount("custom:t", "u1", "Test", CustomProvider.secretOf("key"))
             val body = """{"model":"m","messages":[{"role":"user","content":"hi"}],"stream":$streaming}"""
             CustomProvider(config).openChat(account, body).use { call ->
                 assertEquals(200, call.status, call.errorBody)
+                assertEquals(if (streaming) "relay-a" else null, header.get())
                 assertTrue(JsonParser.parseString(received.get()).asJsonObject["stream"].asBoolean)
                 if (streaming) {
                     val text = requireNotNull(call.stream).bufferedReader().use { it.readText() }

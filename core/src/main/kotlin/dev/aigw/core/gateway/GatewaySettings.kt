@@ -168,6 +168,7 @@ data class CustomProviderConfig(
     /** 仅用于对外模型 ID；改名不改变账号和路由组引用的 key。 */
     val modelPrefix: String = key,
     val streamOnly: String = "",
+    val originator: String = "",
 ) {
     val forceStream: Boolean get() = isStreamOnly(streamOnly)
     val providerId: String get() = "custom:$key"
@@ -185,6 +186,7 @@ data class CustomProviderConfig(
         addProperty("protocol", protocol)
         addProperty("userAgent", userAgent)
         addProperty("streamOnly", streamOnly)
+        addProperty("originator", originator)
         add("catalogExtra", JsonObject().apply {
             catalogExtra.forEach { (id, extras) -> add(id, JsonObject().apply { extras.forEach { (k,v) -> addProperty(k,v) } }) }
         })
@@ -214,6 +216,7 @@ data class CustomProviderConfig(
                 protocol = obj.get("protocol")?.asString.orEmpty().ifEmpty { PROTOCOL_OPENAI },
                 userAgent = obj.get("userAgent")?.asString.orEmpty(),
                 streamOnly = obj.strOr("streamOnly", ""),
+                originator = obj.strOr("originator", ""),
                 models = models,
                 catalogExtra = obj.objOrNull("catalogExtra")?.entrySet()?.filter { it.value.isJsonObject }?.associate { (id, row) ->
                     id to row.asJsonObject.entrySet().filter { it.value.isJsonPrimitive }.associate { it.key to it.value.asString }

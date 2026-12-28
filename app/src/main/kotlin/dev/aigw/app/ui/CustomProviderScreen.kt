@@ -48,7 +48,7 @@ fun CustomProviderScreen(
     existingKeys: List<String>,
     onSave: (CustomProviderConfig) -> Unit,
     onDelete: ((String) -> Unit)?,
-    onFetchModels: (baseUrl: String, apiKey: String, userAgent: String, onResult: (dev.aigw.core.provider.custom.ModelFetchResult) -> Unit) -> Unit,
+    onFetchModels: (baseUrl: String, apiKey: String, userAgent: String, originator: String, onResult: (dev.aigw.core.provider.custom.ModelFetchResult) -> Unit) -> Unit,
     onBack: () -> Unit,
 ) {
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
@@ -61,6 +61,7 @@ fun CustomProviderScreen(
     var protocol by remember { mutableStateOf(existing?.protocol ?: CustomProviderConfig.PROTOCOL_OPENAI) }
     var extras by remember { mutableStateOf(existing?.catalogExtra.orEmpty()) }
     var extrasUrl by remember { mutableStateOf(existing?.baseUrl.orEmpty()) }
+    var originator by remember { mutableStateOf(existing?.originator.orEmpty()) }
     var streamOnly by remember { mutableStateOf(existing?.streamOnly.orEmpty()) }
     var userAgent by remember { mutableStateOf(existing?.userAgent.orEmpty()) }
     var apiKeysText by remember { mutableStateOf(existingKeys.joinToString("\n")) }
@@ -174,6 +175,14 @@ fun CustomProviderScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
+                value = originator,
+                onValueChange = { originator = it.filter { c -> c in ' '..'~' } },
+                label = { Text("header.originator（可选）") },
+                supportingText = { Text("仅填请求头的值（可打印 ASCII）；用于获取模型、对话和语音转写，留空不发送") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
                 value = streamOnly,
                 onValueChange = { streamOnly = it },
                 label = { Text("streamOnly（仅上游对话）") },
@@ -213,7 +222,7 @@ fun CustomProviderScreen(
                             else -> {
                                 fetchError = ""
                                 fetching = true
-                                onFetchModels(baseUrlValue, firstKey, userAgent.trim()) { result ->
+                                onFetchModels(baseUrlValue, firstKey, userAgent.trim(), originator.trim()) { result ->
                                     fetching = false
                                     if (result.error.isEmpty()) {
                                         extras = result.extras
@@ -341,6 +350,7 @@ fun CustomProviderScreen(
                                 protocol = protocol,
                                 userAgent = userAgent.trim(),
                                 streamOnly = streamOnly.trim(),
+                                originator = originator.trim(),
                             ),
                         )
                     }

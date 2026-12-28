@@ -1422,19 +1422,19 @@ class AppViewModel(
         }
     }
 
-    /** Existing account-detail entry uses the saved provider UA. */
+    /** Existing account-detail entry uses the saved provider headers. */
     fun fetchCustomModels(baseUrl: String, apiKey: String, onResult: (List<String>, String) -> Unit) {
-        val userAgent = engine.settingsRepository.loadCustomProviders()
-            .firstOrNull { it.baseUrl == baseUrl && apiKey in it.apiKeys }?.userAgent.orEmpty()
-        fetchCustomCatalog(baseUrl, apiKey, userAgent) { onResult(it.models, it.error) }
+        val provider = engine.settingsRepository.loadCustomProviders()
+            .firstOrNull { it.baseUrl == baseUrl && apiKey in it.apiKeys }
+        fetchCustomCatalog(baseUrl, apiKey, provider?.userAgent.orEmpty(), provider?.originator.orEmpty()) { onResult(it.models, it.error) }
     }
 
     /** 用当前填写的地址与 Key 拉取模型列表（新建供应商时还没保存也能用）。 */
-    fun fetchCustomCatalog(baseUrl: String, apiKey: String, userAgent: String, onResult: (dev.aigw.core.provider.custom.ModelFetchResult) -> Unit) {
+    fun fetchCustomCatalog(baseUrl: String, apiKey: String, userAgent: String, originator: String, onResult: (dev.aigw.core.provider.custom.ModelFetchResult) -> Unit) {
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = "正在拉取模型")
             val result = withContext(Dispatchers.IO) {
-                runCatching { CustomProvider.fetchModels(baseUrl, apiKey, userAgent) }
+                runCatching { CustomProvider.fetchModels(baseUrl, apiKey, userAgent, originator) }
             }
             _state.value = _state.value.copy(busy = "")
             result.fold(
