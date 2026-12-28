@@ -61,6 +61,7 @@ fun CustomProviderScreen(
     var protocol by remember { mutableStateOf(existing?.protocol ?: CustomProviderConfig.PROTOCOL_OPENAI) }
     var extras by remember { mutableStateOf(existing?.catalogExtra.orEmpty()) }
     var extrasUrl by remember { mutableStateOf(existing?.baseUrl.orEmpty()) }
+    var streamOnly by remember { mutableStateOf(existing?.streamOnly.orEmpty()) }
     var userAgent by remember { mutableStateOf(existing?.userAgent.orEmpty()) }
     var apiKeysText by remember { mutableStateOf(existingKeys.joinToString("\n")) }
     var modelsText by remember { mutableStateOf(existing?.models.orEmpty().joinToString("\n")) }
@@ -132,7 +133,7 @@ fun CustomProviderScreen(
                 ChoiceChip(text = "Responses", selected = protocol == "responses",
                     onClick = { protocol = "responses" })
             }
-            if (protocol == "responses") {
+            if (protocol == "responses" && !CustomProviderConfig.isStreamOnly(streamOnly)) {
                 Text("Responses 兼容模式：等待上游完成后返回；客户端流式请求会转换为 SSE，非实时逐字输出。")
             }
             OutlinedTextField(
@@ -169,6 +170,21 @@ fun CustomProviderScreen(
                 label = { Text("User-Agent（可选）") },
                 placeholder = { Text("填写供应商要求的 UA") },
                 supportingText = { Text("用于获取模型、对话及语音转写；留空使用默认 UA") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = streamOnly,
+                onValueChange = { streamOnly = it },
+                label = { Text("streamOnly（仅上游对话）") },
+                placeholder = { Text("yes / no") },
+                supportingText = {
+                    Text(if (CustomProviderConfig.isStreamOnly(streamOnly)) {
+                        "强制上游流式；非流式客户端仍收到完整回复"
+                    } else {
+                        "yes、true、1、on 开启；留空或其他值沿用协议默认行为"
+                    })
+                },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -324,6 +340,7 @@ fun CustomProviderScreen(
                                 catalogExtra = if (CustomProvider.normalizeBaseUrl(extrasUrl) == normalizedBase) extras.filterKeys { it in parsedModels } else emptyMap(),
                                 protocol = protocol,
                                 userAgent = userAgent.trim(),
+                                streamOnly = streamOnly.trim(),
                             ),
                         )
                     }

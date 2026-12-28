@@ -34,8 +34,8 @@ android {
         applicationId = "dev.aigw.app.responses"
         minSdk = 26
         targetSdk = 36
-        versionCode = 251
-        versionName = "2.41.4-health"
+        versionCode = 252
+        versionName = "2.41.5-stream"
     }
 
     buildFeatures {

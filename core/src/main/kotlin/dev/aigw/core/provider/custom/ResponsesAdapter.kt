@@ -4,15 +4,15 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 
-/** Stateless Responses bridge. Upstream is non-streaming; callers may receive synthesized SSE. */
+/** Stateless Responses bridge. Upstream streaming is opt-in. */
 internal object ResponsesAdapter {
-    fun request(raw: String): String {
+    fun request(raw: String, stream: Boolean = false): String {
         val src = JsonParser.parseString(raw).asJsonObject
         val dst = JsonObject()
         for (key in listOf("model", "temperature", "top_p", "parallel_tool_calls", "metadata")) {
             src.get(key)?.let { dst.add(key, it.deepCopy()) }
         }
-        dst.addProperty("stream", false)
+        dst.addProperty("stream", stream)
         dst.addProperty("store", false)
         (src.get("max_completion_tokens") ?: src.get("max_tokens"))?.let { dst.add("max_output_tokens", it) }
         val input = JsonArray()

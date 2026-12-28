@@ -2,6 +2,9 @@ package dev.aigw.core.provider.custom
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import dev.aigw.core.provider.LineTransformStream
+import dev.aigw.core.provider.chatgpt.OpenAiResponses
+import dev.aigw.core.util.newCompletionId
 import dev.aigw.core.gateway.CustomProviderConfig
 import dev.aigw.core.provider.AggregatedChatCall
 import dev.aigw.core.provider.AudioTranscriptionRequest
@@ -72,9 +75,15 @@ class CustomProvider(
 
         val responses = config.protocol == "responses"
         val requestBody = try {
-            if (responses) ResponsesAdapter.request(openAiBody) else openAiBody
+            when {
+                responses -> ResponsesAdapter.request(openAiBody, config.forceStream)
+                config.forceStream && !streaming -> JsonParser.parseString(openAiBody).asJsonObject.apply {
+                    addProperty("stream", true)
+                }.toString()
+                else -> openAiBody
+            }
         } catch (e: Exception) {
-            return FailedChatCall(400, e.message ?: "Responses 请求转换失败")
+            return FailedChatCall(400, e.message ?: "上游请求转换失败")
         }
         val endpoint = if (responses) "${normalizeBaseUrl(config.baseUrl)}/responses" else chatUrl(config.baseUrl)
         val conn = try {
@@ -95,8 +104,12 @@ class CustomProvider(
         }
 
         val contentType = conn.contentType.orEmpty()
-        val stream = conn.inputStream
+        val source = conn.inputStream
         if (contentType.contains("event-stream", ignoreCase = true)) {
+            val stream = if (responses) {
+                val translator = OpenAiResponses.SseTranslator(newCompletionId(), model)
+                LineTransformStream(source, translator::translate, translator::onFinish)
+            } else source
             if (streaming) {
                 return StreamingChatCall(status, stream) { conn.disconnect() }
             }
@@ -111,7 +124,7 @@ class CustomProvider(
             return AggregatedChatCall(status, aggregated)
         }
 
-        val raw = runCatching { stream.use { HttpSupport.readLimited(it) } }.getOrDefault("")
+        val raw = runCatching { source.use { HttpSupport.readLimited(it) } }.getOrDefault("")
         conn.disconnect()
         val text = try {
             if (responses) ResponsesAdapter.completion(raw) else raw

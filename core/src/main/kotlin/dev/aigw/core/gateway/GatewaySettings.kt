@@ -167,7 +167,9 @@ data class CustomProviderConfig(
     val catalogExtra: Map<String, Map<String, String>> = emptyMap(),
     /** 仅用于对外模型 ID；改名不改变账号和路由组引用的 key。 */
     val modelPrefix: String = key,
+    val streamOnly: String = "",
 ) {
+    val forceStream: Boolean get() = isStreamOnly(streamOnly)
     val providerId: String get() = "custom:$key"
     val routePrefix: String get() = "custom:$modelPrefix"
 
@@ -182,6 +184,7 @@ data class CustomProviderConfig(
         add("apiKeys", JsonArray().apply { apiKeys.forEach { add(it) } })
         addProperty("protocol", protocol)
         addProperty("userAgent", userAgent)
+        addProperty("streamOnly", streamOnly)
         add("catalogExtra", JsonObject().apply {
             catalogExtra.forEach { (id, extras) -> add(id, JsonObject().apply { extras.forEach { (k,v) -> addProperty(k,v) } }) }
         })
@@ -190,6 +193,8 @@ data class CustomProviderConfig(
 
     companion object {
         const val PROTOCOL_OPENAI = "openai"
+
+        fun isStreamOnly(value: String): Boolean = value.trim().lowercase() in setOf("yes", "true", "1", "on")
 
         fun prefixTaken(providers: List<CustomProviderConfig>, editingKey: String?, prefix: String): Boolean =
             providers.any { it.key != editingKey && (it.key == prefix || it.modelPrefix == prefix) }
@@ -208,6 +213,7 @@ data class CustomProviderConfig(
                 apiKeys = keys,
                 protocol = obj.get("protocol")?.asString.orEmpty().ifEmpty { PROTOCOL_OPENAI },
                 userAgent = obj.get("userAgent")?.asString.orEmpty(),
+                streamOnly = obj.strOr("streamOnly", ""),
                 models = models,
                 catalogExtra = obj.objOrNull("catalogExtra")?.entrySet()?.filter { it.value.isJsonObject }?.associate { (id, row) ->
                     id to row.asJsonObject.entrySet().filter { it.value.isJsonPrimitive }.associate { it.key to it.value.asString }
