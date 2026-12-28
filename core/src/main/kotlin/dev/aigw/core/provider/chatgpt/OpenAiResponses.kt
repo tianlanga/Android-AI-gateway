@@ -229,6 +229,7 @@ object OpenAiResponses {
             val payload = line.removePrefix("data:").trim()
             if (payload.isEmpty() || payload == "[DONE]") return emptyList()
             val event = runCatching { JsonParser.parseString(payload).asJsonObject }.getOrNull() ?: return emptyList()
+            if (event.objOrNull("error") != null) return onFailed(event)
             val type = event.stringOrNull("type") ?: lastEvent.orEmpty()
             return when (type) {
                 "response.created" -> listOf(chunk(roleDelta()))

@@ -171,6 +171,11 @@ data class CustomProviderConfig(
     val originator: String = "",
     val keepBasePath: Boolean = false,
 ) {
+    fun upstreamStream(client: Boolean): Boolean = when (streamPolicy(streamOnly, protocol)) {
+        "yes" -> true
+        "buffer" -> false
+        else -> client
+    }
     val forceStream: Boolean get() = isStreamOnly(streamOnly)
     val providerId: String get() = "custom:$key"
     val routePrefix: String get() = "custom:$modelPrefix"
@@ -203,6 +208,15 @@ data class CustomProviderConfig(
             return if ('=' in raw && raw.substringBefore('=').trim().equals(key, ignoreCase = true)) {
                 raw.substringAfter('=').trim()
             } else raw
+        }
+
+        // Legacy empty/no: Responses buffered, Chat followed the client.
+        fun streamPolicy(value: String, protocol: String): String = when {
+            isStreamOnly(value) -> "yes"
+            optionValue(value, "streamOnly").equals("follow", true) -> "follow"
+            optionValue(value, "streamOnly").equals("buffer", true) -> "buffer"
+            protocol == "responses" -> "buffer"
+            else -> "follow"
         }
 
         fun isStreamOnly(value: String): Boolean = optionValue(value, "streamOnly").lowercase() in setOf("yes", "true", "1", "on")

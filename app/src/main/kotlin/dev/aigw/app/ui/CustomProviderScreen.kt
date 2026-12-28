@@ -62,7 +62,7 @@ fun CustomProviderScreen(
     var extras by remember { mutableStateOf(existing?.catalogExtra.orEmpty()) }
     var extrasUrl by remember { mutableStateOf(existing?.baseUrl.orEmpty()) }
     var originator by remember { mutableStateOf(existing?.originator.orEmpty()) }
-    var streamOnly by remember { mutableStateOf(existing?.streamOnly.orEmpty()) }
+    var streamOnly by remember { mutableStateOf(existing?.streamOnly ?: "follow") }
     var userAgent by remember { mutableStateOf(existing?.userAgent.orEmpty()) }
     var apiKeysText by remember { mutableStateOf(existingKeys.joinToString("\n")) }
     var modelsText by remember { mutableStateOf(existing?.models.orEmpty().joinToString("\n")) }
@@ -136,9 +136,6 @@ fun CustomProviderScreen(
                 ChoiceChip(text = "Responses", selected = protocol == "responses",
                     onClick = { protocol = "responses" })
             }
-            if (protocol == "responses" && !CustomProviderConfig.isStreamOnly(streamOnly)) {
-                Text("Responses 兼容模式：等待上游完成后返回；客户端流式请求会转换为 SSE，非实时逐字输出。")
-            }
             OutlinedTextField(
                 value = name,
                 onValueChange = { value ->
@@ -189,21 +186,18 @@ fun CustomProviderScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
-                value = streamOnly,
-                onValueChange = { streamOnly = it },
-                label = { Text("streamOnly（仅上游对话）") },
-                placeholder = { Text("yes / no") },
-                supportingText = {
-                    Text(if (CustomProviderConfig.isStreamOnly(streamOnly)) {
-                        "强制上游流式；非流式客户端仍收到完整回复"
-                    } else {
-                        "yes、true、1、on 开启；留空或其他值沿用协议默认行为"
-                    })
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            SectionLabel("上游流式策略")
+            val mode = CustomProviderConfig.streamPolicy(streamOnly, protocol)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ChoiceChip(text = "跟随客户端", selected = mode == "follow", onClick = { streamOnly = "follow" })
+                ChoiceChip(text = "强制流式", selected = mode == "yes", onClick = { streamOnly = "yes" })
+                ChoiceChip(text = "强制非流", selected = mode == "buffer", onClick = { streamOnly = "buffer" })
+            }
+            Text(when (mode) {
+                "yes" -> "上游始终流式；非流客户端收到完整回复。"
+                "buffer" -> "等待完整回复后返回，流式客户端不会实时逐字输出。"
+                else -> "上游按照客户端请求决定是否流式输出。"
+            })
             OutlinedTextField(
                 value = apiKeysText,
                 onValueChange = { apiKeysText = it },

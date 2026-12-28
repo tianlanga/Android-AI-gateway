@@ -74,11 +74,13 @@ class CustomProvider(
         val model = requestedModel(openAiBody)
 
         val responses = config.protocol == "responses"
+        val upstreamStream = config.upstreamStream(streaming)
         val requestBody = try {
             when {
-                responses -> ResponsesAdapter.request(openAiBody, config.forceStream)
-                config.forceStream -> JsonParser.parseString(openAiBody).asJsonObject.apply {
-                    addProperty("stream", true)
+                responses -> ResponsesAdapter.request(openAiBody, upstreamStream)
+                config.forceStream || upstreamStream != streaming -> JsonParser.parseString(openAiBody).asJsonObject.apply {
+                    addProperty("stream", upstreamStream)
+                    if (!upstreamStream) remove("stream_options")
                 }.toString()
                 else -> openAiBody
             }

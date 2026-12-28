@@ -31,7 +31,32 @@ class CustomStreamPolicyTest {
         }
     }
 
-    private fun checkExchange(protocol: String, streaming: Boolean) {
+    @Test
+    fun `follow and buffer drive actual requests on both protocols`() {
+        for (protocol in listOf("openai", "responses")) {
+            for (client in listOf(true, false)) {
+                checkExchange(protocol, client, "follow", client)
+                checkExchange(protocol, client, "buffer", false)
+                checkExchange(protocol, client, "", client && protocol != "responses")
+            }
+        }
+    }
+
+    @Test
+    fun `convert nanoMuse fields and text arrays without leaking chat fields`() {
+        val body = """{"model":"gpt-6.1-sol","max_completion_tokens":128,"parallel_tool_calls":true,
+            "messages":[{"role":"system","content":[{"type":"text","text":"guide"}]},
+            {"role":"user","content":"Hi!","tool_calls":null},
+            {"role":"tool","tool_call_id":"c","content":[{"type":"text","text":"result"}]}]}"""
+        val sent = JsonParser.parseString(ResponsesAdapter.request(body, true)).asJsonObject
+        assertEquals("guide", sent["instructions"].asString)
+        assertEquals(128, sent["max_output_tokens"].asInt)
+        assertTrue(sent["parallel_tool_calls"].asBoolean)
+        assertFalse(sent.has("messages") || sent.has("max_completion_tokens"))
+        assertEquals("result", sent.getAsJsonArray("input")[1].asJsonObject["output"].asString)
+    }
+
+    private fun checkExchange(protocol: String, streaming: Boolean, policy: String = "streamOnly=yes", expected: Boolean = true) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val received = AtomicReference("")
         val header = AtomicReference<String?>()
@@ -48,8 +73,12 @@ class CustomStreamPolicyTest {
             } else {
                 listOf("""{"choices":[{"index":0,"delta":{"content":"hello"}}]}""", "[DONE]")
             }
-            val bytes = frames.joinToString("") { "data: $it\n\n" }.toByteArray()
-            exchange.responseHeaders.add("Content-Type", "text/event-stream")
+            val bytes = if (!expected && responses) {
+                """{"status":"completed","usage":null,"output":[{"type":"message","content":[{"type":"output_text","text":"hello"}]}]}""".toByteArray()
+            } else if (!expected) {
+                """{"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}""".toByteArray()
+            } else frames.joinToString("") { "data: $it\n\n" }.toByteArray()
+            exchange.responseHeaders.add("Content-Type", if (expected) "text/event-stream" else "application/json")
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
@@ -57,7 +86,7 @@ class CustomStreamPolicyTest {
         try {
             val config = CustomProviderConfig(
                 "t", "Test", "http://127.0.0.1:${server.address.port}$prefix", listOf("key"), keepBasePath = streaming,
-                protocol = protocol, streamOnly = "streamOnly=yes", originator = if (streaming) "header.originator=relay-a" else "",
+                protocol = protocol, streamOnly = policy, originator = if (streaming) "header.originator=relay-a" else "",
             )
             val account = ProviderAccount("custom:t", "u1", "Test", CustomProvider.secretOf("key"))
             val body = """{"model":"m","messages":[{"role":"system","content":"guide"},{"role":"user","content":"hi"}],"stream":$streaming}"""
@@ -65,7 +94,8 @@ class CustomStreamPolicyTest {
                 assertEquals(200, call.status, call.errorBody)
                 assertEquals(if (streaming) "relay-a" else null, header.get())
                 val sent = JsonParser.parseString(received.get()).asJsonObject
-                assertEquals(true, sent["stream"].asJsonPrimitive.isBoolean && sent["stream"].asBoolean)
+                assertTrue(sent["stream"].asJsonPrimitive.isBoolean)
+                assertEquals(expected, sent["stream"].asBoolean)
                 if (responses) assertEquals("guide", sent["instructions"].asString)
                 if (streaming) {
                     val text = requireNotNull(call.stream).bufferedReader().use { it.readText() }

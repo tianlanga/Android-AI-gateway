@@ -4,32 +4,48 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 
-/** Stateless Responses bridge. Upstream streaming is opt-in. */
+/** Stateless Responses bridge. Caller resolves the upstream stream policy. */
 internal object ResponsesAdapter {
     fun request(raw: String, stream: Boolean = false): String {
         val src = JsonParser.parseString(raw).asJsonObject
+        src.entrySet().removeAll { it.value.isJsonNull }
         val dst = JsonObject()
         for (key in listOf("model", "temperature", "top_p", "parallel_tool_calls", "metadata")) {
             src.get(key)?.let { dst.add(key, it.deepCopy()) }
         }
         dst.addProperty("stream", stream)
         dst.addProperty("store", false)
-        (src.get("max_completion_tokens") ?: src.get("max_tokens"))?.let { dst.add("max_output_tokens", it) }
+        (src.get("max_completion_tokens") ?: src.get("max_tokens") ?: src.get("max_output_tokens"))?.let { dst.add("max_output_tokens", it) }
         val input = JsonArray()
         val instructions = mutableListOf<String>()
         src.getAsJsonArray("messages")?.forEach { element ->
             val msg = element.asJsonObject
             val role = msg.get("role").asString
             val system = msg.get("content")
-            if (stream && input.size() == 0 && role == "system" && system?.isJsonPrimitive == true) {
-                instructions.add(system.asString)
-                return@forEach
+            if (input.size() == 0 && role == "system" && system != null) {
+                val instruction = when {
+                    system.isJsonPrimitive -> system.asString
+                    system.isJsonArray && system.asJsonArray.all { it.asJsonObject.get("type")?.asString == "text" } ->
+                        system.asJsonArray.joinToString("\n") { it.asJsonObject.get("text").asString }
+                    else -> null
+                }
+                if (instruction != null) {
+                    instructions.add(instruction)
+                    return@forEach
+                }
             }
             if (role == "tool") {
                 input.add(JsonObject().apply {
                     addProperty("type", "function_call_output")
                     add("call_id", msg.get("tool_call_id"))
-                    add("output", msg.get("content"))
+                    val output = msg.get("content")
+                    addProperty("output", when {
+                        output == null || output.isJsonNull -> ""
+                        output.isJsonPrimitive -> output.asString
+                        output.isJsonArray && output.asJsonArray.all { it.asJsonObject.get("type")?.asString == "text" } ->
+                            output.asJsonArray.joinToString("\n") { it.asJsonObject.get("text").asString }
+                        else -> output.toString()
+                    })
                 })
             } else {
                 val content = msg.get("content")
@@ -57,7 +73,7 @@ internal object ResponsesAdapter {
                         add("content", parts)
                     })
                 }
-                msg.getAsJsonArray("tool_calls")?.forEach { call ->
+                msg.get("tool_calls")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { call ->
                     val obj = call.asJsonObject
                     val fn = obj.getAsJsonObject("function")
                     input.add(JsonObject().apply {
@@ -106,6 +122,7 @@ internal object ResponsesAdapter {
 
     fun completion(raw: String): String {
         val src = JsonParser.parseString(raw).asJsonObject
+        src.get("error")?.takeUnless { it.isJsonNull }?.let { error("Responses request failed: $it") }
         val status = src.get("status")?.asString
         require(status == "completed" || status == "incomplete") { "Responses request failed: ${src.get("error") ?: status}" }
         val text = StringBuilder()
@@ -149,7 +166,7 @@ internal object ResponsesAdapter {
                     })
                 })
             })
-            src.getAsJsonObject("usage")?.let { usage ->
+            src.get("usage")?.takeIf { it.isJsonObject }?.asJsonObject?.let { usage ->
                 add("usage", JsonObject().apply {
                     add("prompt_tokens", usage.get("input_tokens"))
                     add("completion_tokens", usage.get("output_tokens"))
